@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/gesture-engine",
+    "crates/gesture-input",
+    "crates/gesture-infer",
+    "crates/gesture-voice",
+    "crates/gesture-os-daemon",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["Raqeeb Raees"]
+repository = "https://github.com/RaeesRaqeeb/gesture-os-control-rs"
+
+[workspace.dependencies]
+gesture-engine = { path = "crates/gesture-engine" }
+gesture-input = { path = "crates/gesture-input" }
+gesture-infer = { path = "crates/gesture-infer" }
+gesture-voice = { path = "crates/gesture-voice" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+# Pin for rustc 1.83 (cloud image); clap 4.6+ needs edition2024 / newer rustc.
+clap = { version = "=4.5.23", features = ["derive", "env"] }
+anyhow = "1"
+libc = "0.2"

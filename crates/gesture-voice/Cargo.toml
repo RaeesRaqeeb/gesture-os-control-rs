@@ -1,0 +1,12 @@
+[package]
+name = "gesture-voice"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Wake/sleep voice gate (parse + mock listener; Vosk optional later)"
+
+[dependencies]
+gesture-engine = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }

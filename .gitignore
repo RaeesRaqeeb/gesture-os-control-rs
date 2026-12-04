@@ -1,0 +1,13 @@
+/target/
+**/*.rs.bk
+.idea/
+.vscode/
+*.swp
+models/*.tflite
+models/*.onnx
+models/*.task
+models/vosk-*/
+!models/README.md
+os-control.log
+*.pid
+.DS_Store

@@ -1,0 +1,13 @@
+[package]
+name = "gesture-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Pure gesture / control-gate / role-assigner logic (Python headless parity)"
+
+[dependencies]
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+approx = "0.5"

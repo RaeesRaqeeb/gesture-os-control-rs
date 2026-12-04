@@ -1,0 +1,30 @@
+[package]
+name = "gesture-os-daemon"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Headless Gesture OS Control daemon (camera + gestures + uinput + voice)"
+
+[[bin]]
+name = "gesture-os-daemon"
+path = "src/main.rs"
+
+[[bin]]
+name = "gesture-os-session"
+path = "src/session.rs"
+
+[features]
+default = []
+ort = ["gesture-infer/ort"]
+
+[dependencies]
+gesture-engine = { workspace = true }
+gesture-input = { workspace = true }
+gesture-infer = { workspace = true }
+gesture-voice = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

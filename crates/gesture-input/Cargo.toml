@@ -1,0 +1,12 @@
+[package]
+name = "gesture-input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Linux uinput absolute mouse + system keys"
+
+[dependencies]
+gesture-engine = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+libc = { workspace = true }

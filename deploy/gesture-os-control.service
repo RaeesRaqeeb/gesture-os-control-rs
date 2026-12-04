@@ -1,0 +1,15 @@
+[Unit]
+Description=Gesture OS Control voice supervisor (Rust)
+After=default.target sound.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/gesture-os-daemon
+Restart=on-failure
+RestartSec=2
+Environment=RUST_LOG=info
+Environment=GESTURE_SCREEN=1920x1080
+# Optional: GESTURE_MODEL=%h/.local/share/gesture-os-control/hand_landmarker_lite.onnx
+
+[Install]
+WantedBy=default.target
