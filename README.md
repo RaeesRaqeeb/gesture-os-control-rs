@@ -36,10 +36,16 @@ Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferre
 ### Download the YOLO26 model (once)
 
 ```bash
+# Creates models/yolo26_hand_pose_320.onnx (CPU-friendly) from hand-finetuned weights
 ./scripts/download_yolo26_hand_pose.sh
 ```
 
+Default live model is **imgsz=320** (same hand-finetuned YOLO26s weights; smaller input ≈ much higher FPS on CPU).  
+Override: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 640 baseline.
+
 Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
+
+**Note:** Ultralytics’ `yolo26n-pose` + `hand-keypoints.yaml` snippet is a *training* recipe. There is no ready public **n**-hand ONNX; stock nano-pose is body keypoints, not hands.
 
 ### Exact command (ORT / YOLO26 — recommended)
 
@@ -87,7 +93,7 @@ cargo run -p gesture-os-daemon -- --mock-voice --auto-wake --dry-run
 
 | Backend | Env | Asset |
 |---------|-----|--------|
-| YOLO26 + ort (default) | `GESTURE_INFER=ort` | `models/yolo26_hand_pose_fp16.onnx` |
+| YOLO26 + ort (default) | `GESTURE_INFER=ort` | `models/yolo26_hand_pose_320.onnx` (fallback: 416 / fp16-640) |
 | MediaPipe Tasks worker | `GESTURE_INFER=mediapipe` | `models/hand_landmarker.task` + mediapipe Python |
 
 See [`models/README.md`](models/README.md).
@@ -114,7 +120,7 @@ See [`models/README.md`](models/README.md).
 ### Honest gaps
 
 - **Voice / wake words:** not live yet. `--arm` or `--mock-voice --auto-wake` only.
-- **YOLO26 imgsz:** published ONNX is 640×640; letterbox from capture (no 320/416 export yet).
+- **YOLO26 imgsz:** default ONNX is **320×320** (re-export of hand-finetuned s). True YOLO26n-hand needs training — not shipped upstream.
 - **`/dev/uinput` / camera:** require a real Linux desktop with device access (this repo’s dry-run covers CI).
 
 ## License

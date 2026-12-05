@@ -13,3 +13,6 @@ os-control.log
 .DS_Store
 
 !models/YOLO26_LICENSE.txt
+
+.venv-yolo/
+models/checkpoints/

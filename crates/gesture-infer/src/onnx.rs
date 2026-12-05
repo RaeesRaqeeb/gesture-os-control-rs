@@ -93,13 +93,6 @@ impl OrtHandLandmarker {
             .build()
             .map_err(|e| InferError::Model(format!("ort env: {e}")))?;
 
-        // poptoz YOLO26 hand-pose export is fixed 640; allow override for future smaller exports.
-        let input_size = std::env::var("GESTURE_YOLO_IMGSZ")
-            .ok()
-            .and_then(|s| s.parse().ok())
-            .filter(|n: &usize| *n >= 160 && *n <= 1280)
-            .unwrap_or(640);
-
         let threads = std::env::var("GESTURE_ORT_THREADS")
             .ok()
             .and_then(|s| s.parse().ok())
@@ -125,6 +118,24 @@ impl OrtHandLandmarker {
             .first()
             .ok_or_else(|| InferError::Model("model has no inputs".into()))?;
         let input_name = input.name().to_string();
+        // Prefer static NCHW H (=W) from the ONNX graph (320/416/640 exports).
+        let probed = input
+            .dtype()
+            .tensor_shape()
+            .and_then(|shape| {
+                let dims: Vec<i64> = shape.iter().copied().collect();
+                if dims.len() == 4 && dims[2] > 0 && dims[2] == dims[3] {
+                    Some(dims[2] as usize)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(640);
+        let input_size = std::env::var("GESTURE_YOLO_IMGSZ")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .filter(|n: &usize| *n >= 160 && *n <= 1280)
+            .unwrap_or(probed);
 
         info!(
             model = %path.display(),

@@ -178,15 +178,19 @@ fn resolve_onnx_model(root: &std::path::Path, explicit: Option<&PathBuf>) -> Pat
     if let Some(p) = explicit {
         return p.clone();
     }
-    let preferred = root.join("models/yolo26_hand_pose_fp16.onnx");
-    if preferred.is_file() {
-        return preferred;
+    // Prefer smaller imgsz exports for CPU FPS (same hand-finetuned weights).
+    for name in [
+        "models/yolo26_hand_pose_320.onnx",
+        "models/yolo26_hand_pose_416.onnx",
+        "models/yolo26_hand_pose_fp16.onnx",
+        "models/yolo26_hand_pose_fp32.onnx",
+    ] {
+        let p = root.join(name);
+        if p.is_file() {
+            return p;
+        }
     }
-    let fp32 = root.join("models/yolo26_hand_pose_fp32.onnx");
-    if fp32.is_file() {
-        return fp32;
-    }
-    preferred
+    root.join("models/yolo26_hand_pose_320.onnx")
 }
 
 fn parse_infer_backend(s: &str) -> InferBackend {
