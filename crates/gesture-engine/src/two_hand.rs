@@ -493,14 +493,10 @@ impl TwoHandGestureEngine {
         let pi = feat.pinch_index;
         let pm = feat.pinch_middle;
 
-        // Hold OK only while tips stay pinched. Fully open palm must leave OK
-        // so app_switch can run (was stuck on ok → gnome workspace swipes).
-        if self.left_pose == "ok"
-            && pi <= 0.78
-            && middle
-            && ring
-            && pinky
-        {
+        // Hold OK only while thumb≈index stay near-touching. Loose 0.78 hold
+        // kept OK alive through half-open tips and stole app_switch.
+        let ok_hold = (thr * self.config.release_factor.max(1.25)).min(0.42);
+        if self.left_pose == "ok" && pi <= ok_hold && middle && ring && pinky {
             return "ok".into();
         }
         if self.left_pose == "workspace" && pm <= rel && index {
@@ -528,16 +524,15 @@ impl TwoHandGestureEngine {
         if thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        // OK = other three fingers up + thumb≈index. Live personal YOLO still
-        // reports index "open" with left_pinch≈0.66–0.76 during a real OK.
+        // OK = middle/ring/pinky up + thumb≈index near touch (same idea as
+        // right-hand left-click). Old YOLO quirk (pi<0.78) fired before tips met.
         if middle && ring && pinky {
+            let ok_enter = thr * 1.15; // ~0.32 at ORT default thr=0.28
             let ok_pinch = if self.yolo_pinch_quirk {
-                pi < 0.78
-                    || (pi < 0.85 && !index)
-                    || (pi < 0.80 && !thumb)
-                    || (pm < thr * 1.15 && !index && pi <= pm + 0.50)
+                pi < ok_enter
+                    || (pi < thr * 1.30 && (!index || !thumb))
             } else {
-                pi < thr * 1.15
+                pi < ok_enter
             };
             if ok_pinch {
                 return "ok".into();
@@ -1185,25 +1180,25 @@ mod tests {
     fn yolo_quirk_ok_with_index_still_open() {
         use crate::features::HandFeatures;
         let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
-        eng.config.pinch_threshold = 0.40;
+        eng.config.pinch_threshold = 0.28;
         eng.set_yolo_pinch_quirk(true);
         let lm = synth_hand(HandLabel::Left, true).landmarks_px;
-        // Live OK often keeps all five "open" while thumb≈index distance drops.
+        // Near tip-touch OK (user logs: real OK left_pinch≈0.15–0.33).
         let okish = HandFeatures {
             palm_scale: 90.0,
-            pinch_index: 0.48,
+            pinch_index: 0.28,
             pinch_middle: 0.95,
             index_reach: 1.0,
             fingers: [true, true, true, true, true],
         };
         assert_eq!(eng.debug_classify_left(&okish, &lm), "ok");
-        // Live OK often lands ~0.66–0.76 with all fingers still "open".
-        let ok_live = HandFeatures {
-            pinch_index: 0.70,
+        // Approach / half-open must NOT fire OK.
+        let approach = HandFeatures {
+            pinch_index: 0.55,
             pinch_middle: 0.95,
             ..okish
         };
-        assert_eq!(eng.debug_classify_left(&ok_live, &lm), "ok");
+        assert_ne!(eng.debug_classify_left(&approach, &lm), "ok");
         // Fully open hand → app_switch (not OK).
         let open = HandFeatures {
             pinch_index: 0.90,
