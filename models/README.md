@@ -1,67 +1,79 @@
 # Hand landmarker models
 
-Production inference defaults to **in-process YOLO26 hand-pose** via ONNX Runtime
-(`ort` crate, downloadable ORT binaries). MediaPipe Tasks `.task` remains an
-optional Python-worker fallback.
+**This folder in git contains documentation and license text only.**  
+Binary weights (`.onnx`, `.pt`, `.task`, `.tflite`) are **gitignored** and must be downloaded or trained locally. They are never required in the GitHub tree.
+
+Production inference defaults to **in-process YOLO26 hand-pose** via ONNX Runtime (`ort`). MediaPipe Tasks remains an optional Python-worker fallback.
+
+## Why weights are not in the repo
+
+| Reason | Detail |
+|--------|--------|
+| Size | Each ONNX is ~20–40 MB; personal checkpoints add more |
+| License | Ultralytics YOLO26 → **AGPL-3.0** (or Enterprise); keep redistribution explicit |
+| Personal data | Fine-tunes encode a specific camera/hands; not a generic “upstream” asset |
 
 ## YOLO26 hand pose (default)
 
 | Item | Choice |
 |------|--------|
-| Source | [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection) hand-finetuned YOLO26**s**-pose |
-| Format | ONNX (NMS-free); default live **imgsz=416** (fingertips); set `GESTURE_YOLO_IMGSZ=320` for max FPS |
-| Input | `(1, 3, S, S)` NCHW RGB float32, 0..1 — S is **320** (default), 416, or 640 |
-| Output | `(1, 300, 69)` NMS-free: `xyxy, conf, class, 21×(x,y,vis)` MediaPipe order |
-| Runtime | ONNX Runtime via `ort` (`download-binaries`) |
-| License | **AGPL-3.0** (Ultralytics YOLO26 base) or Ultralytics Enterprise — see `YOLO26_LICENSE.txt` |
+| Stock source | [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection) (YOLO26**s**-pose, MediaPipe keypoint order) |
+| Format | ONNX, NMS-free |
+| Input | `(1, 3, S, S)` NCHW RGB float32 in `[0,1]` — **S = 320 / 416 / 640** |
+| Output | `(1, 300, 69)` → box + conf + 21×`(x,y,vis)` |
+| Runtime | ONNX Runtime via the `ort` crate |
+| License | AGPL-3.0 — see `YOLO26_LICENSE.txt` |
 
-There is **no public YOLO26n-hand** ONNX; stock `yolo26n-pose` is COCO **body** (17 points).  
-We keep the hand-finetuned **s** weights and export a **smaller input** (320) for speed.
+There is no public YOLO26**n**-hand ONNX; stock `yolo26n-pose` is COCO **body** pose.
 
-**Personal distill:** collect your hands → MediaPipe labels → fine-tune →  
-`models/yolo26_hand_pose_personal_*.onnx` — see `scripts/finetune/README.md`.
-
-### Download / export
+### Obtain stock weights
 
 ```bash
-# From repo root (needs .venv-yolo with ultralytics for 320 export)
 ./scripts/download_yolo26_hand_pose.sh
 # optional: YOLO26_IMGSZ=416 ./scripts/download_yolo26_hand_pose.sh
 ```
 
-Writes `models/yolo26_hand_pose_320.onnx` (preferred), optional fp16-640 baseline, + `YOLO26_LICENSE.txt`.
+Writes under `models/` (local only), e.g. `yolo26_hand_pose_320.onnx`.
 
-### Run (ORT default)
+### Personal fine-tune (recommended)
+
+Pipeline: capture → MediaPipe pseudo-labels → Ultralytics train → export ONNX.  
+See [`scripts/finetune/README.md`](../scripts/finetune/README.md).
+
+After training on a large personal set (~4k+ frames), use names like:
+
+| File | Meaning |
+|------|---------|
+| `yolo26_hand_pose_416_4k+_data.onnx` | Personal distill @416 (quality default) |
+| `yolo26_hand_pose_320_4k+_data.onnx` | Same distill @320 (faster on CPU) |
+| `best.onnx` / `best_4k+_data.onnx` | Convenience copy of the preferred 416 export |
+| `yolo26_hand_pose_personal_{320,416}.onnx` | Stable aliases used by scripts |
+
+`gesture-os-session` prefers personal / `best*.onnx` over stock when those files exist. Override anytime:
 
 ```bash
-cd /home/raqeeb/gesture-os-control-rs
-. "$HOME/.cargo/env"
-./scripts/download_yolo26_hand_pose.sh   # once
-
-cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
-  --screen 1920x1080 --camera 0 --arm
+export GESTURE_MODEL=models/yolo26_hand_pose_416_4k+_data.onnx
 ```
 
-Switch backends:
+### Run with ORT
 
 ```bash
-export GESTURE_INFER=ort          # default — YOLO26 + ort
-export GESTURE_INFER=mediapipe    # Python MediaPipe Tasks worker
-export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx   # optional override
+export GESTURE_INFER=ort
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
+  --screen 1920x1080 --camera 0 --arm
 ```
 
 ## MediaPipe Tasks (fallback)
 
 ```bash
-./scripts/download_model.sh   # hand_landmarker.task
+./scripts/download_model.sh   # → models/hand_landmarker.task (local)
 export GESTURE_INFER=mediapipe
-export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
+export GESTURE_MP_PYTHON="/path/to/venv/with/mediapipe/bin/python"
 cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
 ```
 
-## Legacy conversion notes
+## Legacy notes
 
-The older MediaPipe→ONNX conversion path (`download_model.sh` + TFLite extract)
-is retained for experimentation; the live default no longer depends on it.
+Older MediaPipe→ONNX conversion notes live in `CONVERSION_TODO.txt`. The live default path does not depend on that conversion.
 
-Without a camera / for CI, use **`--dry-run`** (mock landmarks; no device or model blob).
+For CI without devices or weights, use `--dry-run` (mock landmarks).

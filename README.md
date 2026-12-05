@@ -1,158 +1,128 @@
 # Gesture OS Control (Rust)
 
-Production-oriented **Rust** port of [RaeesRaqeeb/Mouse-controller](https://github.com/RaeesRaqeeb/Mouse-controller) (Gesture OS Control) — headless webcam → hand landmarker → two-hand gestures → Linux `uinput` absolute pointer + system keys → voice wake/sleep supervisor.
+Headless Linux gesture control: webcam → hand landmarker → two-hand gestures → `uinput` absolute pointer and system keys. This is a Rust port of the [Mouse-controller](https://github.com/RaeesRaqeeb/Mouse-controller) Gesture OS Control lab (separate repository).
 
-This is a **new repository**. It does not live inside the Python lab tree.
-
-## Workspace
+## Crates
 
 | Crate | Role |
 |-------|------|
-| `gesture-engine` | Pure FSM / gate / role assigner (unit-tested; Python parity) |
-| `gesture-input` | Linux `/dev/uinput` absolute mouse + Super/Ctrl key combos |
+| `gesture-engine` | Gesture FSM, control gate, hand role assigner |
+| `gesture-input` | Linux `/dev/uinput` absolute mouse + key combos |
 | `gesture-infer` | V4L2 capture + YOLO26/ORT landmarker (default) + MediaPipe worker fallback |
-| `gesture-voice` | Wake/sleep phrase parse + mock listener (**live mic deferred**) |
+| `gesture-voice` | Wake/sleep phrase parsing (**live microphone deferred**) |
 | `gesture-os-daemon` | Binaries: `gesture-os-daemon` (supervisor), `gesture-os-session` (session) |
 
 ## Build
 
 ```bash
-cd /home/raqeeb/gesture-os-control-rs
-. "$HOME/.cargo/env"
 cargo build --release -p gesture-os-daemon
 cargo test --workspace
 ```
 
-`ort` (ONNX Runtime with downloadable binaries) is enabled by default. To build
-without it: `cargo build -p gesture-os-daemon --no-default-features --features camera`.
-
-## Run — Linux desktop (real camera + uinput)
-
-**Default landmarker:** in-process **YOLO26 hand-pose** ONNX via `ort` (21 MediaPipe-order keypoints).  
-**Fallback / hybrid:** MediaPipe Tasks `.task` via `scripts/mp_landmarker_worker.py`  
-(`GESTURE_INFER=mediapipe` or `GESTURE_INFER=hybrid` = YOLO every frame + MP for left/OK).
-
-Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferred.
-
-### Download the YOLO26 model (once)
+ONNX Runtime (`ort`, downloadable binaries) is enabled by default. To build without it:
 
 ```bash
-# Creates models/yolo26_hand_pose_320.onnx (CPU-friendly) from hand-finetuned weights
+cargo build -p gesture-os-daemon --no-default-features --features camera
+```
+
+## Models (not shipped in git)
+
+**Weight files (`.onnx`, `.pt`, `.task`) are gitignored.** The `models/` directory in the repo only contains docs and license text. Obtain weights locally:
+
+| Asset | How |
+|-------|-----|
+| Stock YOLO26 hand-pose | `./scripts/download_yolo26_hand_pose.sh` |
+| MediaPipe Tasks | `./scripts/download_model.sh` |
+| Personal fine-tune (recommended) | [`scripts/finetune/README.md`](scripts/finetune/README.md) |
+
+### Recommended live weights
+
+After a personal fine-tune on ~4k+ labeled frames, prefer:
+
+| File | Role |
+|------|------|
+| `models/best.onnx` | Canonical “latest good” (symlink/copy of personal 416) |
+| `models/yolo26_hand_pose_416_4k+_data.onnx` | Personal distill @416 (quality) |
+| `models/yolo26_hand_pose_320_4k+_data.onnx` | Same distill @320 (faster CPU) |
+| `models/yolo26_hand_pose_416.onnx` | Stock poptoz baseline @416 |
+
+Session auto-picks the first existing file in that preference order (override with `GESTURE_MODEL`).
+
+**License:** Ultralytics YOLO26 weights are **AGPL-3.0** (or Enterprise) — see `models/YOLO26_LICENSE.txt`.
+
+## Run (Linux desktop)
+
+Default landmarker: **YOLO26 hand-pose ONNX** via ORT. Session starts **armed** (`--arm`).
+
+```bash
+# once: stock weights (or place a personal best.onnx under models/)
 ./scripts/download_yolo26_hand_pose.sh
-```
 
-Default live model is **imgsz=416** (hand-finetuned YOLO26**s** weights — better fingertips than 320).  
-Speed: `export GESTURE_YOLO_IMGSZ=320`. Full MediaPipe: `export GESTURE_INFER=mediapipe`.  
-**Hybrid:** YOLO moves the cursor palm every frame; MediaPipe supplies all gesture
-landmarks (clicks / OK). MP runs every 2nd frame for pointer-only, every frame
-when the left hand is up (`GESTURE_HYBRID_MP_EVERY` to tune):
-```bash
-GESTURE_INFER=hybrid cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
-```
-Ticks show `infer_tag=hybrid_mp=0|1`. Only the **right** hand moves the cursor.
-Override path: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 640 baseline.
-
-**What YOLO vs MediaPipe means:** YOLO26 here is a fast hand *detector + 21 keypoints* ONNX model for CPU. Cursor tracking only needs coarse palm position (feels fast). Clicks / OK / peace need precise fingertip spacing — MediaPipe is still more reliable for those; hybrid keeps YOLO for the right hand and swaps in MediaPipe for the left.
-
-**Personal fine-tune (recommended when hybrid isn’t enough):** MediaPipe→YOLO distill on your webcam — see [`scripts/finetune/README.md`](scripts/finetune/README.md).
-
-**Release notes (YOLO26/ORT phases, latency tables, Kaggle train results):** [`docs/CHANGELOG-yolo26-ort.md`](docs/CHANGELOG-yolo26-ort.md).
-
-Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
-
-**Note:** Ultralytics’ `yolo26n-pose` + `hand-keypoints.yaml` snippet is a *training* recipe. There is no ready public **n**-hand ONNX; stock nano-pose is body keypoints, not hands.
-
-### Exact command (ORT / YOLO26 — recommended)
-
-```bash
-cd /home/raqeeb/gesture-os-control-rs
-. "$HOME/.cargo/env"
-
-# optional; ort is the default
-export GESTURE_INFER=ort
+export GESTURE_INFER=ort   # default
+# optional: export GESTURE_MODEL=models/best.onnx
+# optional: export GESTURE_YOLO_IMGSZ=320   # prefer 320 exports when present
+# optional: export GESTURE_PINCH_THRESHOLD=0.28
 
 cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
   --screen 1920x1080 --camera 0 --arm
 ```
 
-Stop with Ctrl-C. Live ticks log `fps=…` every ~5s.
+Requires access to `/dev/video*` and `/dev/uinput` (`video` / `input` groups or equivalent udev rules).
 
-### MediaPipe Python worker (optional fallback)
+### Backends
+
+| Backend | Env | Notes |
+|---------|-----|--------|
+| YOLO26 + ORT | `GESTURE_INFER=ort` | Default; CPU ORT on most laptops |
+| MediaPipe Tasks | `GESTURE_INFER=mediapipe` | Python worker; needs `GESTURE_MP_PYTHON` + `.task` |
+| Hybrid | `GESTURE_INFER=hybrid` | YOLO every frame for cursor; MediaPipe for gesture tips |
 
 ```bash
 export GESTURE_INFER=mediapipe
-export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
-cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
-  --screen 1920x1080 --camera 0 --arm
+export GESTURE_MP_PYTHON="/path/to/venv/bin/python"   # mediapipe installed
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
 ```
 
-Permissions: write ACL on `/dev/video0` and `/dev/uinput` (or `video`/`input` groups + udev).
+### Personal fine-tune
 
-### Supervisor with mock wake (still no mic)
+When stock YOLO tips are weak on a specific camera/hands, distill MediaPipe labels into YOLO:
 
-```bash
-cargo run -p gesture-os-daemon --release -- \
-  --mock-voice --auto-wake --screen 1920x1080
-```
+→ [`scripts/finetune/README.md`](scripts/finetune/README.md)  
+→ Phased results / latency tables: [`docs/CHANGELOG-yolo26-ort.md`](docs/CHANGELOG-yolo26-ort.md)
 
-### Debug: model / engine / OS layers
-
-Still-image landmark overlays + pose timing, engine-only microbench, and uinput smoke:
+### Debug probes
 
 ```bash
 cargo build -p gesture-os-daemon --release --bin gesture-probe
-./scripts/debug/run_probe.sh image data/personal_hands/raw/images/left_ok_*.jpg \
-  --model models/best.onnx --out-dir probe-out/yolo
-./target/release/gesture-probe engine-synthetic --frames 200
-./target/release/gesture-probe smoke-uinput --screen 1920x1080
+./scripts/debug/run_probe.sh image path/to/hand.jpg --model models/best.onnx
 ```
 
-See `scripts/debug/README.md` (includes MediaPipe vs YOLO compare).
+See [`scripts/debug/README.md`](scripts/debug/README.md).
 
-Without `--dry-run`, that starts a **live** camera session after the mock wake.
-
-## Run — cloud / CI smoke (no camera)
+## CI / no camera
 
 ```bash
 cargo run -p gesture-os-daemon --bin gesture-os-session -- --dry-run --dry-frames 30
 cargo run -p gesture-os-daemon -- --mock-voice --auto-wake --dry-run
 ```
 
-## Model / backends
-
-| Backend | Env | Asset |
-|---------|-----|--------|
-| YOLO26 + ort (default) | `GESTURE_INFER=ort` | `models/yolo26_hand_pose_416.onnx` (or 320 / fp16-640) |
-| MediaPipe Tasks worker | `GESTURE_INFER=mediapipe` | `models/hand_landmarker.task` + mediapipe Python |
-| Hybrid YOLO+MP | `GESTURE_INFER=hybrid` | YOLO 320 (cursor) + MP on demand (left/OK) |
-
-See [`models/README.md`](models/README.md).
-
 ## Install (systemd user unit)
 
-`./deploy/install.sh` then `systemctl --user enable --now gesture-os-control.service`.
+```bash
+./deploy/install.sh
+systemctl --user enable --now gesture-os-control.service
+```
 
-## Parity checklist (vs Python headless)
+## Parity vs Python lab
 
-| Capability | Python | Rust v1 |
-|------------|--------|---------|
-| Control gate ARMED/DISARMED + lock/volume | ✅ | ✅ (`gesture-engine`) |
-| Role assigner + selfie flip + flicker hold | ✅ | ✅ |
-| Two-hand poses (pinch/click/drag/scroll, OK/peace/shaka/fist/X-close/tabs) | ✅ | ✅ |
-| Dual sticky trackpads + 1€ filter | ✅ | ✅ |
-| Absolute `uinput` mouse + wheel | ✅ | ✅ |
-| System keys (Super+H, Ctrl+Tab, …) | ✅ | ✅ |
-| Volume via wpctl/pactl | ✅ | ✅ (when tools exist) |
-| Voice wake/sleep phrases | ✅ Vosk | ✅ parse + mock; **live mic/Vosk deferred** |
-| Camera → hand landmarker | ✅ MediaPipe | ✅ V4L2 + YOLO26/ORT (MediaPipe optional) |
-| Streamlit UI | ✅ lab | ❌ out of scope |
-
-### Honest gaps
-
-- **Voice / wake words:** not live yet. `--arm` or `--mock-voice --auto-wake` only.
-- **YOLO26 imgsz:** default ONNX is **320×320** (re-export of hand-finetuned s). True YOLO26n-hand needs training — not shipped upstream.
-- **`/dev/uinput` / camera:** require a real Linux desktop with device access (this repo’s dry-run covers CI).
+| Capability | Status |
+|------------|--------|
+| Control gate, roles, two-hand poses | ✅ |
+| Absolute uinput mouse + system keys | ✅ |
+| Camera landmarker | ✅ YOLO26/ORT (MediaPipe optional) |
+| Voice wake / live mic | Deferred (`--arm` / mock voice) |
+| Streamlit UI | Out of scope |
 
 ## License
 
-MIT for this Rust code. **Bundled/downloaded YOLO26 weights are AGPL-3.0** (Ultralytics) unless you use an Enterprise license — see `models/YOLO26_LICENSE.txt`.
+MIT for this Rust code. Downloaded YOLO26 weights remain AGPL-3.0 unless an Ultralytics Enterprise license applies.

@@ -5,15 +5,14 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
 PY="${YOLO_PY:-$ROOT/.venv-yolo/bin/python}"
-OLD="${1:-models/yolo26_hand_pose_416.onnx}"   # stock / previous @416 (fair speed)
-NEW="${2:-models/best.onnx}"                  # latest personal @416
+OLD="${1:-models/yolo26_hand_pose_416.onnx}"              # stock @416
+NEW="${2:-models/yolo26_hand_pose_416_4k+_data.onnx}"    # personal 4k+ @416
 LIMIT="${LIMIT:-300}"
 
-# Tip: previous *personal* 416 was overwritten by the Kaggle download.
-# Fair speed+quality @ same size:
-#   ./scripts/debug/bench_models.sh models/yolo26_hand_pose_416.onnx models/best.onnx
-# Previous personal @320 (will look faster because smaller input):
-#   ./scripts/debug/bench_models.sh models/yolo26_hand_pose_personal_320.onnx models/best.onnx
+# Fair speed+quality @ same imgsz:
+#   ./scripts/debug/bench_models.sh models/yolo26_hand_pose_416.onnx models/yolo26_hand_pose_416_4k+_data.onnx
+# Speed vs quality (320 vs 416 — not apples-to-apples):
+#   ./scripts/debug/bench_models.sh models/yolo26_hand_pose_320_4k+_data.onnx models/yolo26_hand_pose_416_4k+_data.onnx
 
 [[ -x "$PY" ]] || { echo "need $PY (onnxruntime)"; exit 1; }
 [[ -f "$OLD" ]] || { echo "missing OLD model: $OLD"; exit 1; }

@@ -189,25 +189,38 @@ fn resolve_onnx_model(
         "416"
     };
     let prefer = std::env::var("GESTURE_YOLO_IMGSZ").unwrap_or_else(|_| default_sz.into());
+    // Prefer personal / 4k+ fine-tunes when present; stock poptoz weights last.
+    // Weight files are gitignored — download or fine-tune locally (models/README.md).
     let ordered: Vec<&str> = match prefer.trim() {
         "320" => vec![
+            "models/yolo26_hand_pose_320_4k+_data.onnx",
+            "models/yolo26_hand_pose_personal_320.onnx",
             "models/yolo26_hand_pose_320.onnx",
+            "models/yolo26_hand_pose_416_4k+_data.onnx",
+            "models/yolo26_hand_pose_personal_416.onnx",
+            "models/best.onnx",
             "models/yolo26_hand_pose_416.onnx",
             "models/yolo26_hand_pose_fp16.onnx",
-            "models/yolo26_hand_pose_fp32.onnx",
         ],
         "640" => vec![
             "models/yolo26_hand_pose_fp16.onnx",
             "models/yolo26_hand_pose_fp32.onnx",
+            "models/best.onnx",
+            "models/yolo26_hand_pose_416_4k+_data.onnx",
             "models/yolo26_hand_pose_416.onnx",
             "models/yolo26_hand_pose_320.onnx",
         ],
         _ => vec![
-            // Default 416 for pure ORT: better fingertips than 320.
+            // Default 416: personal 4k+ fine-tune → aliases → stock.
+            "models/best.onnx",
+            "models/best_4k+_data.onnx",
+            "models/yolo26_hand_pose_416_4k+_data.onnx",
+            "models/yolo26_hand_pose_personal_416.onnx",
             "models/yolo26_hand_pose_416.onnx",
+            "models/yolo26_hand_pose_320_4k+_data.onnx",
+            "models/yolo26_hand_pose_personal_320.onnx",
             "models/yolo26_hand_pose_320.onnx",
             "models/yolo26_hand_pose_fp16.onnx",
-            "models/yolo26_hand_pose_fp32.onnx",
         ],
     };
     for name in ordered {
