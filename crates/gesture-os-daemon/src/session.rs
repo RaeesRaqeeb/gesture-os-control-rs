@@ -379,10 +379,11 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let mut engine = TwoHandGestureEngine::new(screen, None);
         // Smaller ROI margin ⇒ less arm travel to reach screen edges.
         // Was 0.28 (only centre ~44% of frame); default 0.10 (~80% usable).
+        // Pre-GPU Dual default was 0.28 (absolute palm→screen). Env can tighten.
         let roi_margin = std::env::var("GESTURE_ROI_MARGIN")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(0.05_f64)
+            .unwrap_or(0.28_f64)
             .clamp(0.0, 0.40);
         let hold_default = if matches!(backend, InferBackend::Ort) {
             0.35
@@ -393,21 +394,22 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let pointer_gain = std::env::var("GESTURE_POINTER_GAIN")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(2.0_f64)
-            .clamp(0.5, 4.0);
+            .unwrap_or(1.0_f64) // linear mapping like pre-GPU (no pointer_gain yet)
+            .clamp(0.5, 3.0);
         engine.config.pointer_gain = pointer_gain;
         info!(
             roi_margin,
             pointer_gain,
-            "hand-relative trackpad (Dual): palm deltas move cursor; lower margin / higher gain = less hand travel"
+            "pointer mapping (lower margin / higher gain = less hand travel)"
         );
         if matches!(backend, InferBackend::Ort) {
-            // Tip-touch only. YOLO reports contact around 0.12–0.20; higher values
-            // clicked mid-approach. Override: GESTURE_PINCH_THRESHOLD=0.18 (looser).
+            // Require thumb+index nearly touching. 0.40 fired mid-approach
+            // (logs: click ~0.41 while true contact ~0.18–0.27). Override:
+            //   GESTURE_PINCH_THRESHOLD=0.22  (stricter) or 0.35 (looser)
             let pinch = std::env::var("GESTURE_PINCH_THRESHOLD")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(0.14);
+                .unwrap_or(0.28);
             engine.config.pinch_threshold = pinch;
             // 2.5s hold made drag-select feel broken; YOLO needs a short clutch.
             engine.config.hold_time = std::env::var("GESTURE_HOLD_TIME")
@@ -426,7 +428,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     .and_then(|s| s.parse::<f64>().ok())
                     .unwrap_or(0.55),
                 yolo_pinch_quirk = true,
-                "YOLO/ORT pinch requires tip-touch (~0); weak ghost left hands are ignored for OK/launcher"
+                "YOLO/ORT pinch requires near tip-touch; weak ghost left hands are ignored for OK/launcher"
             );
         } else if matches!(backend, InferBackend::Hybrid) {
             // Hybrid: MediaPipe owns all gesture landmarks; YOLO only moves the palm.

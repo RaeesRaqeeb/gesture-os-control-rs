@@ -99,12 +99,12 @@ Needs `/dev/video*` and `/dev/uinput` access for the live session.
 
 On **GNOME Wayland**, absolute uinput mice are often ignored (device shows up as a joystick). The session auto-selects **relative** pointer deltas (`GESTURE_POINTER=rel`). Force absolute only on X11 with `GESTURE_POINTER=abs`.
 
-**Pointer feel** — Dual mode is a **hand-relative trackpad** (palm deltas move the cursor; the pad stays with your hand, not fixed on the camera/screen). Less hand travel:
+**Pointer feel** — absolute palm→screen (pre-GPU Dual defaults). Override if needed:
 
 ```bash
-export GESTURE_ROI_MARGIN=0.05      # default 0.05; smaller = more cursor per hand move
-export GESTURE_POINTER_GAIN=2.0     # default 2.0; higher = more cursor travel per hand move
-export GESTURE_PINCH_THRESHOLD=0.14 # tip-touch only (~0); raise to 0.18 if clicks feel hard
+export GESTURE_ROI_MARGIN=0.28      # default 0.28; smaller = less hand travel / more reach
+export GESTURE_POINTER_GAIN=1.0     # default 1.0 (linear); raise for more cursor per hand move
+export GESTURE_PINCH_THRESHOLD=0.28 # default 0.28; lower = stricter tip-touch
 ```
 
 ### Backends

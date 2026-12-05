@@ -49,4 +49,4 @@ cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
   --screen 1920x1080 --camera 0 --arm
 ```
 
-Optional: `GESTURE_PINCH_THRESHOLD=0.14` (default tip-touch) or `0.18` (slightly looser). Pointer: Dual is hand-relative (`GESTURE_POINTER_GAIN=2.0`, `GESTURE_ROI_MARGIN=0.05`).
+Optional: `GESTURE_PINCH_THRESHOLD=0.28` (default) or `0.22` (stricter tip-touch). Pointer uses absolute Dual mapping (`GESTURE_ROI_MARGIN=0.28`).

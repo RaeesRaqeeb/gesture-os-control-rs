@@ -165,8 +165,6 @@ pub struct TwoHandGestureEngine {
     yolo_pinch_quirk: bool,
     /// True when a strong left system pose should freeze right pointer/clicks.
     left_suppress_pointer: bool,
-    /// Previous palm (px) for hand-relative cursor deltas (Dual trackpad).
-    last_palm: Option<(f64, f64)>,
 }
 
 impl TwoHandGestureEngine {
@@ -206,7 +204,6 @@ impl TwoHandGestureEngine {
             forced_left_pose: None,
             yolo_pinch_quirk: false,
             left_suppress_pointer: false,
-            last_palm: None,
             config,
         }
     }
@@ -321,24 +318,6 @@ impl TwoHandGestureEngine {
             nx * (self.screen_w - 1) as f64,
             ny * (self.screen_h - 1) as f64,
         )
-    }
-
-    /// Hand-relative trackpad: cursor moves with palm *deltas*, not absolute
-    /// position in the camera frame (so the pad stays with the hand).
-    fn apply_relative_pointer(&mut self, palm: (f64, f64), frame_w: i32, frame_h: i32) {
-        let g = self.config.pointer_gain.max(0.25);
-        let m = self.config.roi_margin.clamp(0.0, 0.40);
-        // Smaller usable span ⇒ more cursor travel per cm of hand motion.
-        let span_x = (frame_w as f64 * (1.0 - 2.0 * m)).max(32.0);
-        let span_y = (frame_h as f64 * (1.0 - 2.0 * m)).max(32.0);
-        if let Some((lx, ly)) = self.last_palm {
-            let sx = (palm.0 - lx) / span_x * (self.screen_w - 1) as f64 * g;
-            let sy = (palm.1 - ly) / span_y * (self.screen_h - 1) as f64 * g;
-            let nx = self.cursor.0 as f64 + sx;
-            let ny = self.cursor.1 as f64 + sy;
-            self.cursor = (nx.round() as i32, ny.round() as i32);
-        }
-        self.last_palm = Some(palm);
     }
 
     fn hand_cut_off(&self, lm: &LandmarksPx, frame_w: i32, frame_h: i32) -> bool {
@@ -480,13 +459,15 @@ impl TwoHandGestureEngine {
         pm: f64,
         pr: f64,
     ) -> String {
-        // Left-click only when thumb≈index are touching (near-zero tip distance).
-        // Middle-collapse quirk still helps YOLO, but both tips must be close.
+        // Left-click only when thumb≈index (near touch). The middle-collapse
+        // quirk still helps YOLO, but index tip must also be close — otherwise
+        // approach frames (pi≈0.4–0.7) fire clicks before tips meet.
         let index_pinch = pi < thr
-            || (pm < thr && !index && pi < thr * 1.10 && pi <= pm + 0.12);
-        // True middle-pinch right-click: index stays extended, middle tip touching.
+            || (pm < thr && !index && pi < thr * 1.25 && pi <= pm + 0.22);
+        // True middle-pinch right-click: index stays extended, middle tip clearly closer.
+        // Require a wider gap so fist/curl transitions don't ghost right-clicks.
         let right_click =
-            pm < thr && index && !middle && !ring && !pinky && pi > pm + 0.14;
+            pm < thr * 0.95 && index && !middle && !ring && !pinky && pi > pm + 0.14;
         let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
 
         // Release a little above enter so a firm pinch doesn't chatter.
@@ -589,9 +570,9 @@ impl TwoHandGestureEngine {
         // hands (raising the right hand) often collapse landmarks and falsely OK.
         if middle && ring && pinky {
             let ok_enter = if self.yolo_pinch_quirk {
-                thr // tip-touch only (default ~0.14)
+                thr // strict tip-touch (0.28 default)
             } else {
-                thr * 1.10
+                thr * 1.15
             };
             if pi <= ok_enter {
                 return "ok".into();
@@ -887,28 +868,13 @@ impl TwoHandGestureEngine {
                     && !cut_off
             }
         };
-        if in_box {
-            if freeze {
-                // Keep palm sample so unfreeze does not jump from a stale anchor.
-                self.last_palm = Some(palm);
-            } else if matches!(
-                self.config.roi_placement,
-                RoiPlacement::Dual | RoiPlacement::Hand
-            ) {
-                self.apply_relative_pointer(palm, frame_w, frame_h);
-                let fx = self.fx.filter(self.cursor.0 as f64, timestamp);
-                let fy = self.fy.filter(self.cursor.1 as f64, timestamp);
-                self.cursor = (fx.round() as i32, fy.round() as i32);
-            } else {
-                let (mx, my) = self.map_to_screen(palm.0, palm.1, frame_w, frame_h);
-                let fx = self.fx.filter(mx, timestamp);
-                let fy = self.fy.filter(my, timestamp);
-                // Keep unclamped logical coords so relative uinput can overshoot the
-                // screen edge (fixes the "invisible wall" when deltas desync).
-                self.cursor = (fx.round() as i32, fy.round() as i32);
-            }
-        } else {
-            self.last_palm = None;
+        if !freeze && in_box {
+            let (mx, my) = self.map_to_screen(palm.0, palm.1, frame_w, frame_h);
+            let fx = self.fx.filter(mx, timestamp);
+            let fy = self.fy.filter(my, timestamp);
+            // Keep unclamped logical coords so relative uinput can overshoot the
+            // screen edge (fixes the "invisible wall" when deltas desync).
+            self.cursor = (fx.round() as i32, fy.round() as i32);
         }
         (
             self.cursor,
@@ -1146,7 +1112,6 @@ impl TwoHandGestureEngine {
             self.right_click_held = false;
             self.middle_click_held = false;
             self.had_pointer = false;
-            self.last_palm = None;
             self.right_pose = "idle".into();
             let overlay = if assigned.left.is_some() {
                 pose_fsm(&self.left_pose)
@@ -1174,7 +1139,6 @@ impl TwoHandGestureEngine {
             self.right_click_held = false;
             self.middle_click_held = false;
             self.scroll_anchor = None;
-            self.last_palm = None;
             self.right_pose = "idle".into();
             self.had_pointer = false;
             let mut debug = left_debug;
@@ -1271,32 +1235,19 @@ mod tests {
     #[test]
     fn open_right_hand_emits_move() {
         let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
-        eng.update_config_dual(0.05, 2.5);
-        eng.config.pointer_gain = 2.0;
-        let mut hand = synth_hand(HandLabel::Right, true);
-        let assigned0 = AssignedHands {
+        eng.update_config_dual(0.28, 2.5);
+        let assigned = AssignedHands {
             left: None,
-            right: Some(hand.clone()),
+            right: Some(synth_hand(HandLabel::Right, true)),
             rejected: vec![],
         };
-        // First frame only anchors the hand-relative pad (no delta yet).
-        let _ = eng.process(&assigned0, 1.0, (1280, 720), false);
-        // Nudge the palm — Dual maps palm deltas onto the cursor.
-        for i in 0..21 {
-            hand.landmarks_px[i][0] += 40.0;
-        }
-        let assigned1 = AssignedHands {
-            left: None,
-            right: Some(hand),
-            rejected: vec![],
-        };
-        let out = eng.process(&assigned1, 1.05, (1280, 720), false);
+        let out = eng.process(&assigned, 1.0, (1280, 720), false);
         assert_eq!(out.pointer_owner, "right");
         assert!(
             out.mouse_actions
                 .iter()
                 .any(|a| a.type_ == ActionType::Move),
-            "expected MOVE from hand-relative delta, got {:?}",
+            "expected MOVE, got {:?}",
             out.mouse_actions
         );
     }
@@ -1418,13 +1369,13 @@ mod tests {
     fn yolo_quirk_ok_with_index_still_open() {
         use crate::features::HandFeatures;
         let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
-        eng.config.pinch_threshold = 0.14;
+        eng.config.pinch_threshold = 0.28;
         eng.set_yolo_pinch_quirk(true);
         let lm = synth_hand(HandLabel::Left, true).landmarks_px;
-        // Tip-touch OK only (thumb≈index).
+        // Near tip-touch OK (user logs: real OK left_pinch≈0.15–0.33).
         let okish = HandFeatures {
             palm_scale: 90.0,
-            pinch_index: 0.12,
+            pinch_index: 0.28,
             pinch_middle: 0.95,
             index_reach: 1.0,
             fingers: [true, true, true, true, true],
@@ -1432,7 +1383,7 @@ mod tests {
         assert_eq!(eng.debug_classify_left(&okish, &lm), "ok");
         // Approach / half-open must NOT fire OK.
         let approach = HandFeatures {
-            pinch_index: 0.35,
+            pinch_index: 0.55,
             pinch_middle: 0.95,
             ..okish
         };
@@ -1453,15 +1404,14 @@ mod tests {
         eng.config.pinch_threshold = 0.28;
         eng.set_yolo_pinch_quirk(true);
         let lm = synth_hand(HandLabel::Right, true).landmarks_px;
-        // Tip-touch: index tip close even if middle also collapses (YOLO).
+        // Near-touch: index tip close even if middle also collapses (YOLO).
         let feat = HandFeatures {
             palm_scale: 80.0,
-            pinch_index: 0.12,
-            pinch_middle: 0.10,
+            pinch_index: 0.30,
+            pinch_middle: 0.24,
             index_reach: 1.0,
             fingers: [false, false, true, true, false], // index curled
         };
-        eng.config.pinch_threshold = 0.14;
         assert_eq!(eng.debug_classify_right(&feat, &lm), "pinch");
         // Approach / mid-air (user complaint) — must NOT left-click.
         let approach = HandFeatures {
@@ -1474,15 +1424,15 @@ mod tests {
         // Idle-ish collapse with index tip still far → must NOT left-click.
         let spurious = HandFeatures {
             pinch_index: 0.86,
-            pinch_middle: 0.10,
+            pinch_middle: 0.22,
             fingers: [true, false, true, false, false],
             ..feat
         };
         assert_ne!(eng.debug_classify_right(&spurious, &lm), "pinch");
-        // True right-click: index extended, middle tip touching thumb.
+        // True right-click: index extended, middle curled onto thumb.
         let right = HandFeatures {
             pinch_index: 0.85,
-            pinch_middle: 0.12,
+            pinch_middle: 0.24,
             fingers: [true, true, false, false, false],
             ..feat
         };

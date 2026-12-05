@@ -36,10 +36,6 @@ export GESTURE_INFER="${GESTURE_INFER:-ort}"
 export GESTURE_ORT_EP="${GESTURE_ORT_EP:-cuda}"
 export GESTURE_POINTER="${GESTURE_POINTER:-rel}"
 export GESTURE_MODEL="${GESTURE_MODEL:-models/best.onnx}"
-# Hand-relative trackpad + tip-touch pinches (override as needed).
-export GESTURE_ROI_MARGIN="${GESTURE_ROI_MARGIN:-0.05}"
-export GESTURE_POINTER_GAIN="${GESTURE_POINTER_GAIN:-2.0}"
-export GESTURE_PINCH_THRESHOLD="${GESTURE_PINCH_THRESHOLD:-0.14}"
 
 BIN="${GESTURE_BIN:-$ROOT/target/release/gesture-os-session}"
 if [[ ! -x "$BIN" ]]; then

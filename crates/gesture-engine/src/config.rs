@@ -31,21 +31,19 @@ pub enum RoiPlacement {
 impl Default for GestureConfig {
     fn default() -> Self {
         Self {
-            // Near tip-touch (normalized thumb–index / palm). YOLO contact ≈0.12–0.20.
-            pinch_threshold: 0.14,
+            pinch_threshold: 0.26,
             pre_click_factor: 1.25,
-            release_factor: 1.20,
+            release_factor: 1.15,
             hold_time: 2.50,
             double_click_gap: 0.35,
             right_click_cooldown: 0.60,
             scroll_sensitivity: 18.0,
             scroll_deadzone: 0.12,
-            // Smaller margin + higher gain ⇒ less hand travel for full-screen reach.
-            roi_margin: 0.05,
+            roi_margin: 0.12,
             roi_placement: RoiPlacement::Center,
             box_tolerance: 0.06,
             frame_edge_margin: 0.01,
-            pointer_gain: 2.0,
+            pointer_gain: 1.35,
             min_cutoff: 0.8,
             beta: 0.020,
             d_cutoff: 1.0,
