@@ -107,6 +107,23 @@ Measured 2026-12-05 (Asia/Karachi) with `./scripts/bench_ort_detect.sh` and live
 
 **Live session (CUDA, armed):** after first-frame CUDA warmup (~900 ms once), steady `ort_run_ms≈14–15` and end-to-end ~15–30 FPS (camera / grab limited, not ORT). Look for log lines `prefer_cuda=true` and `preloaded CUDA/cuDNN dylibs`.
 
+## Performance (what actually made it faster)
+
+Most of the speed win is **YOLO + smaller input size + CUDA ORT**, not “Rust vs Python” as a language. Fine-tuning on **4k+** frames mainly improved **gesture quality / detect rate**, not FPS. Rust’s role here is production plumbing (daemon, voice, Wayland `uinput`) and **in-process ONNX** without a Python landmarker subprocess.
+
+Baseline for comparison: the Python lab ([Mouse-controller](https://github.com/RaeesRaqeeb/Mouse-controller)) with MediaPipe Hands / Streamlit (~10–15 FPS on this laptop when the landmarker is the bottleneck).
+
+| Change | What it fixed | Rough effect (Precision 5540 / Quadro T2000) |
+|--------|---------------|-----------------------------------------------|
+| Rust shell (V4L2, engine, uinput) | Dropped Streamlit/UI; cleaner loop | Small overhead win; gesture math ~0 ms |
+| MediaPipe still via Python worker | Same TFLite CPU path | No real FPS gain (~10–15) |
+| YOLO26 + `ort` in-process | No Python IPC | Big when paired with imgsz/EP |
+| imgsz 640 → 416/320 | Less compute | ~6 FPS → ~15–18 FPS (CPU) |
+| Fine-tune 4k+ frames | Better tips/detect | Quality up; FPS ≈ same architecture |
+| CUDA ORT (T2000) | Real GPU EP | ~40 ms CPU → ~12–15 ms GPU (~30 FPS live) |
+
+Offline ORT microbench (`best.onnx` @416): CPU p50 **36.5 ms** vs CUDA p50 **11.6 ms** (see table above).
+
 ### Voice daemon (background, GPU)
 
 Always-on mic supervisor: say **wake up buddy** to start the CUDA session, **sleep buddy** to stop it.
