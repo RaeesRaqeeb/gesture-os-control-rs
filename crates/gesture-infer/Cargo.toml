@@ -9,6 +9,9 @@ description = "Hand landmarker backends (V4L capture + YOLO26/ORT default + Medi
 default = ["camera", "ort"]
 camera = ["dep:v4l"]
 ort = ["dep:ort", "dep:ndarray"]
+# NVIDIA CUDA EP (Quadro T2000 / sm_75+). Needs CUDA ≥13.2 + cuDNN ≥9.23 on PATH.
+# Build: cargo build -p gesture-os-daemon --release --features ort-cuda
+ort-cuda = ["ort", "ort/cuda", "ort/copy-dylibs"]
 
 [dependencies]
 gesture-engine = { workspace = true }

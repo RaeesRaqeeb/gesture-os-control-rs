@@ -57,8 +57,16 @@ Same stills through two models — detect rate, score, ORT ms:
   models/yolo26_hand_pose_416_4k+_data.onnx
 ```
 
-Report: `probe-out/bench_models.json`.  
+Report: `probe-out/bench_models_cpu.json` (or `_cuda` when `DEVICE=cuda`).  
 Keep dated copies when replacing `best.onnx` so A/B remains possible.
+
+GPU A/B (Quadro T2000 — needs `onnxruntime-gpu` in the venv, or use the uv microbench):
+
+```bash
+DEVICE=cuda ./scripts/debug/bench_models.sh
+# or inference-only:
+./scripts/bench_ort_gpu.sh
+```
 
 ## 3) Engine only (B)
 

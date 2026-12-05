@@ -22,6 +22,8 @@ required-features = ["ort"]
 default = ["camera", "ort"]
 camera = ["gesture-infer/camera"]
 ort = ["gesture-infer/ort"]
+# Prefer CUDA EP on NVIDIA GPUs (e.g. Quadro T2000). Implies `ort`.
+ort-cuda = ["gesture-infer/ort-cuda"]
 
 [dependencies]
 gesture-engine = { workspace = true }
