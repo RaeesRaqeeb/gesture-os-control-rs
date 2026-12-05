@@ -358,13 +358,15 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         }
         // YOLO box conf often sits ~0.3–0.6; MediaPipe-tuned 0.5 rejected many hands
         // (logs showed labels=["left"] with roles_left=false → no OK / system gestures).
+        // ORT often invents a weak second hand (~0.25–0.35) when only one hand is up.
+        // 0.25 let those ghosts become "left" and fire OK/launcher.
         let role_min = std::env::var("GESTURE_ROLE_MIN_SCORE")
             .ok()
             .and_then(|s| s.parse().ok())
             .unwrap_or(if matches!(backend, InferBackend::MediaPipe) {
                 0.5
             } else {
-                0.25
+                0.45
             });
         // MediaPipe: keep a small inside margin. ORT/YOLO: 0 — any tip near the
         // bottom/side of 640×480 was rejected=1 (margin 0.5% ≈ 3px) and killed OK.
@@ -420,8 +422,12 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 pinch_threshold = pinch,
                 hold_time = engine.config.hold_time,
                 role_min_score = role_min,
+                left_action_min_score = std::env::var("GESTURE_LEFT_ACTION_MIN_SCORE")
+                    .ok()
+                    .and_then(|s| s.parse::<f64>().ok())
+                    .unwrap_or(0.55),
                 yolo_pinch_quirk = true,
-                "YOLO/ORT pinch requires near tip-touch (override GESTURE_PINCH_THRESHOLD)"
+                "YOLO/ORT pinch requires near tip-touch; weak ghost left hands are ignored for OK/launcher"
             );
         } else if matches!(backend, InferBackend::Hybrid) {
             // Hybrid: MediaPipe owns all gesture landmarks; YOLO only moves the palm.
