@@ -499,13 +499,7 @@ impl TwoHandGestureEngine {
         if self.left_pose == "shaka" && thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        // Don't stick on volume_set when tips look like an OK pinch.
-        if self.left_pose == "volume_set"
-            && feat.fingers.iter().all(|&f| f)
-            && pi > thr * self.config.pre_click_factor
-        {
-            return "volume_set".into();
-        }
+        // volume_set disabled for now — open palm was stealing OK on YOLO.
         if self.left_pose == "fist" && !feat.fingers.iter().any(|&f| f) {
             return "fist".into();
         }
@@ -535,9 +529,6 @@ impl TwoHandGestureEngine {
         }
         if index && middle && !ring && !pinky && pi > thr {
             return "peace".into();
-        }
-        if feat.fingers.iter().all(|&f| f) && pi > thr * self.config.pre_click_factor {
-            return "volume_set".into();
         }
         "idle".into()
     }
@@ -723,36 +714,11 @@ impl TwoHandGestureEngine {
                 (ended, debug, Some(feat))
             }
             "volume_set" => {
-                let (palm_x, _) = Self::palm_anchor(&left.landmarks_px);
-                let mut actions = Vec::new();
-                if forced {
-                    ended.push(SystemAction::with_value(SystemActionType::SetVolume, 40.0));
-                    return (ended, debug, Some(feat));
-                }
-                if prev != "volume_set" {
-                    self.tab_anchor_x = Some(palm_x);
-                } else if let Some(ax) = self.tab_anchor_x {
-                    let dx = palm_x - ax;
-                    let step = (0.45 * feat.palm_scale).max(40.0);
-                    if dx.abs() >= step && self.edge_discrete("app_step", timestamp, 0.22) {
-                        let kind = if dx > 0.0 {
-                            SystemActionType::AppSwitch
-                        } else {
-                            SystemActionType::AppSwitchPrev
-                        };
-                        actions.push(SystemAction::new(kind));
-                        self.app_switch_open = true;
-                        self.tab_anchor_x = Some(palm_x);
-                        ended.extend(actions);
-                        return (ended, debug, Some(feat));
-                    }
-                }
-                if volume_unlocked {
-                    let span = 1.20_f64.max(1e-6);
-                    let value = ((feat.pinch_index - 0.20) / span * 100.0).clamp(0.0, 100.0);
-                    actions.push(SystemAction::with_value(SystemActionType::SetVolume, value));
-                }
-                ended.extend(actions);
+                // Disabled: open-palm volume / app-switcher temporarily off
+                // so OK can be tested without volume_set spam.
+                let _ = (forced, volume_unlocked, prev);
+                self.tab_anchor_x = None;
+                self.tab_anchor_y = None;
                 (ended, debug, Some(feat))
             }
             _ => {
@@ -1198,13 +1164,13 @@ mod tests {
             fingers: [true, true, true, true, true],
         };
         assert_eq!(eng.debug_classify_left(&okish, &lm), "ok");
-        // Fully open hand must still be volume_set, not OK.
+        // volume_set disabled — fully open hand is idle (not OK).
         let open = HandFeatures {
             pinch_index: 0.90,
             pinch_middle: 0.95,
             ..okish
         };
-        assert_eq!(eng.debug_classify_left(&open, &lm), "volume_set");
+        assert_eq!(eng.debug_classify_left(&open, &lm), "idle");
     }
 
     #[test]
