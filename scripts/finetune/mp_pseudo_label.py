@@ -176,6 +176,10 @@ names:
         flush=True,
     )
     print("Next: ./scripts/finetune/train_yolo_hand.sh", flush=True)
+    try:
+        landmarker.close()
+    except Exception:
+        pass
     return 0
 
 
