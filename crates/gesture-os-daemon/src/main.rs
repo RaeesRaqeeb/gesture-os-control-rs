@@ -27,15 +27,16 @@ struct Args {
     #[arg(long, env = "GESTURE_SESSION_BIN")]
     session_bin: Option<PathBuf>,
 
-    /// Use mock voice (no microphone). Pair with --auto-wake for smoke tests.
+    /// Use mock voice (no microphone). Live mic/Vosk is deferred — this is the
+    /// supported wake path until ASR lands. Pair with --auto-wake to start a session.
     #[arg(long, default_value_t = false)]
     mock_voice: bool,
 
-    /// Immediately arm and start a dry-run session once (CI / smoke).
+    /// Immediately queue a wake and start a session once (desktop smoke / CI).
     #[arg(long, default_value_t = false)]
     auto_wake: bool,
 
-    /// Pass --dry-run to the session child.
+    /// Pass --dry-run to the session child (synthetic landmarks; no camera/uinput).
     #[arg(long, default_value_t = false)]
     dry_run: bool,
 
@@ -99,7 +100,9 @@ fn main() -> Result<()> {
         Box::new(m)
     } else {
         warn!(
-            "live mic/Vosk not linked in this milestone — use --mock-voice/--auto-wake or stdin helpers"
+            "VOICE DEFERRED: live mic/Vosk is not linked — wake words will not work. \
+             Use --mock-voice --auto-wake for a live camera session, or run \
+             gesture-os-session --arm directly."
         );
         Box::new(MockVoiceListener::new())
     };
@@ -129,7 +132,7 @@ fn main() -> Result<()> {
             match cmd {
                 VoiceCommand::VoiceActivate => {
                     if session.is_none() {
-                        match start_session(&bin, &args.screen, args.dry_run || args.mock_voice) {
+                        match start_session(&bin, &args.screen, args.dry_run) {
                             Ok(c) => session = Some(c),
                             Err(e) => warn!("failed to start session: {e}"),
                         }

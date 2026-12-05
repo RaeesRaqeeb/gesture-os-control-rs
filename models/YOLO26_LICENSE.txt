@@ -1,0 +1,9 @@
+Model file: yolo26_hand_pose_fp16.onnx
+Upstream: https://huggingface.co/poptoz/yolo26-hand-pose-face-detection
+Base: Ultralytics YOLO26s-pose — AGPL-3.0 (https://www.ultralytics.com/license)
+          or Ultralytics Enterprise License for closed-source use.
+Hand keypoints dataset: Ultralytics Hand Keypoints (MediaPipe-generated labels).
+poptoz training/export scripts: MIT (per model card).
+
+If you redistribute a binary that links this model/weights under AGPL-3.0,
+ensure your compliance obligations are met (or obtain an Enterprise license).

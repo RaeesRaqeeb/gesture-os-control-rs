@@ -31,7 +31,9 @@ fn pose_fsm(pose: &str) -> FsmState {
         "drag_start" | "drag_hold" => FsmState::Dragging,
         "right_click" | "middle_click" => FsmState::RightClick,
         "scroll" | "scroll_up" | "scroll_down" => FsmState::Scrolling,
-        "ok" | "peace" | "workspace" | "close_tab" | "volume_set" => FsmState::Idle,
+        "ok" | "peace" | "workspace" | "close_tab" | "volume_set" | "app_switch" => {
+            FsmState::Idle
+        }
         "shaka" => FsmState::Clutch,
         _ => FsmState::Idle,
     }
@@ -146,6 +148,9 @@ pub struct TwoHandGestureEngine {
     close_x_t0: Option<f64>,
     forced_right_pose: Option<String>,
     forced_left_pose: Option<String>,
+    /// YOLO@320 often puts the middle tip on the thumb/index pinch cluster, so
+    /// `pinch_middle` looks smaller than `pinch_index` during a real left-click.
+    yolo_pinch_quirk: bool,
 }
 
 impl TwoHandGestureEngine {
@@ -183,8 +188,14 @@ impl TwoHandGestureEngine {
             close_x_t0: None,
             forced_right_pose: None,
             forced_left_pose: None,
+            yolo_pinch_quirk: false,
             config,
         }
+    }
+
+    /// Enable YOLO landmark disambiguation for pinch vs right-click.
+    pub fn set_yolo_pinch_quirk(&mut self, enabled: bool) {
+        self.yolo_pinch_quirk = enabled;
     }
 
     pub fn update_config_dual(&mut self, roi_margin: f64, hold_time: f64) {
@@ -197,6 +208,23 @@ impl TwoHandGestureEngine {
         self.fy.min_cutoff = self.config.min_cutoff;
         self.fy.beta = self.config.beta;
         self.fy.d_cutoff = self.config.d_cutoff;
+    }
+
+    /// Loosen finger open/close hysteresis (YOLO landmarks are noisier than MediaPipe).
+    pub fn set_finger_hysteresis(
+        &mut self,
+        finger_open: f64,
+        finger_close: f64,
+        thumb_open: f64,
+        thumb_close: f64,
+    ) {
+        self.right_detector = FingerStateDetector::new(finger_open, finger_close, thumb_open, thumb_close);
+        self.left_detector = FingerStateDetector::new(finger_open, finger_close, thumb_open, thumb_close);
+    }
+
+    /// Snapshot of last poses for live diagnostics.
+    pub fn pose_debug(&self) -> (String, String) {
+        (self.left_pose.clone(), self.right_pose.clone())
     }
 
     pub fn release(&mut self) -> Vec<Action> {
@@ -310,6 +338,18 @@ impl TwoHandGestureEngine {
         vec![Action::click(pos.0, pos.1)]
     }
 
+    /// Finish a short pinch as a left-click (release / hand-lost / left ROI).
+    fn complete_pinch_tap(&mut self) -> Vec<Action> {
+        if self.pinch_entry && !self.dragging {
+            self.pinch_entry = false;
+            self.pinch_t0 = 0.0;
+            return vec![Action::click(self.cursor.0, self.cursor.1)];
+        }
+        self.pinch_entry = false;
+        self.pinch_t0 = 0.0;
+        vec![]
+    }
+
     fn classify_right(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
         let [thumb, index, middle, ring, pinky] = feat.fingers;
         let _ = thumb;
@@ -318,6 +358,10 @@ impl TwoHandGestureEngine {
         let pi = feat.pinch_index;
         let pm = feat.pinch_middle;
         let pr = normalized_distance(lm, 4, RING_TIP, feat.palm_scale);
+
+        if self.yolo_pinch_quirk {
+            return self.classify_right_yolo(feat, index, middle, ring, pinky, thr, rel, pi, pm, pr);
+        }
 
         if self.right_pose == "pinch" && pi <= rel {
             return "pinch".into();
@@ -364,17 +408,98 @@ impl TwoHandGestureEngine {
         "idle".into()
     }
 
+    /// YOLO@320: middle tip often collapses onto the thumb/index pinch, so
+    /// `pinch_middle < pinch_index` even for a real thumb+index left-click.
+    /// Treat curled-index + close middle tip as left-click; require index *open*
+    /// for a true right-click.
+    fn classify_right_yolo(
+        &self,
+        feat: &HandFeatures,
+        index: bool,
+        middle: bool,
+        ring: bool,
+        pinky: bool,
+        thr: f64,
+        rel: f64,
+        pi: f64,
+        pm: f64,
+        pr: f64,
+    ) -> String {
+        // Left-click only when thumb≈index (near touch). The middle-collapse
+        // quirk still helps YOLO, but index tip must also be close — otherwise
+        // approach frames (pi≈0.4–0.7) fire clicks before tips meet.
+        let index_pinch = pi < thr
+            || (pm < thr && !index && pi < thr * 1.25 && pi <= pm + 0.22);
+        // True middle-pinch right-click: index stays extended, middle closer than index.
+        let right_click =
+            pm < thr * 1.05 && index && !middle && pi > pm + 0.08;
+        let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
+
+        // Release a little above enter so a firm pinch doesn't chatter.
+        let yolo_rel = thr * (self.config.release_factor * 0.92).max(1.05);
+        if self.right_pose == "pinch"
+            && (pi <= yolo_rel || (pm <= yolo_rel && !index && pi < thr * 1.35))
+        {
+            return "pinch".into();
+        }
+        // Prefer right-click when middle is clearly closer than index.
+        if self.right_pose == "right_click" && pm <= yolo_rel && index && pm + 0.05 < pi {
+            return "right_click".into();
+        }
+        if self.right_pose == "middle_click" && middle_click && pr <= rel {
+            return "middle_click".into();
+        }
+        if matches!(
+            self.right_pose.as_str(),
+            "scroll" | "scroll_up" | "scroll_down"
+        ) && index
+            && middle
+            && !ring
+            && !pinky
+        {
+            return "scroll".into();
+        }
+        if !feat.fingers.iter().any(|&f| f) {
+            return "fist".into();
+        }
+        if index_pinch {
+            return "pinch".into();
+        }
+        if right_click {
+            return "right_click".into();
+        }
+        if middle_click {
+            return "middle_click".into();
+        }
+        if index && middle && !ring && !pinky {
+            return "scroll".into();
+        }
+        if feat.fingers.iter().all(|&f| f)
+            && pi > thr * self.config.pre_click_factor
+            && pm > thr * self.config.pre_click_factor
+        {
+            return "open".into();
+        }
+        if index && !middle && !ring && !pinky && pi > thr * self.config.pre_click_factor {
+            return "open".into();
+        }
+        "idle".into()
+    }
+
     fn classify_left(&self, feat: &HandFeatures, _lm: &LandmarksPx) -> String {
         let [thumb, index, middle, ring, pinky] = feat.fingers;
         let thr = self.config.pinch_threshold;
-        let rel = thr * self.config.release_factor;
         let pi = feat.pinch_index;
-        let pm = feat.pinch_middle;
 
-        if self.left_pose == "ok" && pi <= rel && middle && ring && pinky {
+        // Hold OK only while thumb≈index stay near-touching. Loose 0.78 hold
+        // kept OK alive through half-open tips and stole app_switch.
+        let ok_hold = (thr * self.config.release_factor.max(1.25)).min(0.42);
+        if self.left_pose == "ok" && pi <= ok_hold && middle && ring && pinky {
             return "ok".into();
         }
-        if self.left_pose == "workspace" && pm <= rel && index {
+        // Index-point hold: keep workspace while index stays up (no middle/ring/pinky).
+        // Do NOT require thumb≈middle — that blocked normal pointing.
+        if self.left_pose == "workspace" && index && !middle && !ring && !pinky {
             return "workspace".into();
         }
         if self.left_pose == "peace" && index && middle && !ring && !pinky {
@@ -383,8 +508,12 @@ impl TwoHandGestureEngine {
         if self.left_pose == "shaka" && thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        if self.left_pose == "volume_set" && feat.fingers.iter().all(|&f| f) {
-            return "volume_set".into();
+        // Open-palm app switcher (no volume) — hold while all fingers stay up.
+        if self.left_pose == "app_switch"
+            && feat.fingers.iter().all(|&f| f)
+            && pi > 0.78
+        {
+            return "app_switch".into();
         }
         if self.left_pose == "fist" && !feat.fingers.iter().any(|&f| f) {
             return "fist".into();
@@ -395,17 +524,30 @@ impl TwoHandGestureEngine {
         if thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        if pi < thr && middle && ring && pinky {
-            return "ok".into();
+        // OK = middle/ring/pinky up + thumb≈index near touch (same idea as
+        // right-hand left-click). Old YOLO quirk (pi<0.78) fired before tips met.
+        if middle && ring && pinky {
+            let ok_enter = thr * 1.15; // ~0.32 at ORT default thr=0.28
+            let ok_pinch = if self.yolo_pinch_quirk {
+                pi < ok_enter
+                    || (pi < thr * 1.30 && (!index || !thumb))
+            } else {
+                pi < ok_enter
+            };
+            if ok_pinch {
+                return "ok".into();
+            }
         }
-        if pm < thr && index && !ring && !pinky {
+        // Tab/workspace swipe pose = left index ONLY (pointing).
+        if index && !middle && !ring && !pinky {
             return "workspace".into();
         }
         if index && middle && !ring && !pinky && pi > thr {
             return "peace".into();
         }
-        if feat.fingers.iter().all(|&f| f) && pi > thr {
-            return "volume_set".into();
+        // Fully open palm → app switcher (volume stays off).
+        if feat.fingers.iter().all(|&f| f) && pi > 0.78 {
+            return "app_switch".into();
         }
         "idle".into()
     }
@@ -461,11 +603,16 @@ impl TwoHandGestureEngine {
             .unwrap_or_else(|| self.classify_left(&feat, &left.landmarks_px));
         let mut debug = HashMap::new();
         debug.insert("left_pose".into(), pose.clone());
+        debug.insert("left_pinch_index".into(), format!("{:.3}", feat.pinch_index));
+        debug.insert(
+            "left_fingers".into(),
+            format!("{:?}", feat.fingers),
+        );
         let prev = self.left_pose.clone();
         self.left_pose = pose.clone();
         let forced = self.forced_left_pose.is_some();
 
-        let mut ended = if pose != "volume_set" {
+        let mut ended = if pose != "app_switch" && pose != "volume_set" {
             self.stop_app_switcher()
         } else {
             vec![]
@@ -477,25 +624,15 @@ impl TwoHandGestureEngine {
 
         match pose.as_str() {
             "ok" => {
-                let (palm_x, _) = Self::palm_anchor(&left.landmarks_px);
+                // OK = launcher toggle only. Workspace / app-switch are separate poses
+                // (index-point `workspace`, open-palm `app_switch`).
                 let mut actions = Vec::new();
                 if forced || (prev != "ok" && self.edge_discrete("ok", timestamp, DISCRETE_COOLDOWN_S))
                 {
                     actions.push(SystemAction::new(SystemActionType::ToggleLauncher));
-                    self.tab_anchor_x = Some(palm_x);
-                } else if let Some(ax) = self.tab_anchor_x {
-                    let dx = palm_x - ax;
-                    let step = (0.45 * feat.palm_scale).max(40.0);
-                    if dx.abs() >= step && self.edge_discrete("gnome_ws", timestamp, 0.22) {
-                        let kind = if dx > 0.0 {
-                            SystemActionType::GnomeWorkspaceNext
-                        } else {
-                            SystemActionType::GnomeWorkspacePrev
-                        };
-                        actions.push(SystemAction::new(kind));
-                        self.tab_anchor_x = Some(palm_x);
-                    }
                 }
+                self.tab_anchor_x = None;
+                self.tab_anchor_y = None;
                 ended.extend(actions);
                 (ended, debug, Some(feat))
             }
@@ -585,14 +722,16 @@ impl TwoHandGestureEngine {
                 ended.extend(actions);
                 (ended, debug, Some(feat))
             }
-            "volume_set" => {
+            "app_switch" | "volume_set" => {
+                // Open palm: app switcher only (SetVolume stays disabled).
+                let _ = volume_unlocked;
                 let (palm_x, _) = Self::palm_anchor(&left.landmarks_px);
                 let mut actions = Vec::new();
                 if forced {
-                    ended.push(SystemAction::with_value(SystemActionType::SetVolume, 40.0));
+                    // debug hook — no volume
                     return (ended, debug, Some(feat));
                 }
-                if prev != "volume_set" {
+                if prev != "app_switch" && prev != "volume_set" {
                     self.tab_anchor_x = Some(palm_x);
                 } else if let Some(ax) = self.tab_anchor_x {
                     let dx = palm_x - ax;
@@ -606,14 +745,7 @@ impl TwoHandGestureEngine {
                         actions.push(SystemAction::new(kind));
                         self.app_switch_open = true;
                         self.tab_anchor_x = Some(palm_x);
-                        ended.extend(actions);
-                        return (ended, debug, Some(feat));
                     }
-                }
-                if volume_unlocked {
-                    let span = 1.20_f64.max(1e-6);
-                    let value = ((feat.pinch_index - 0.20) / span * 100.0).clamp(0.0, 100.0);
-                    actions.push(SystemAction::with_value(SystemActionType::SetVolume, value));
                 }
                 ended.extend(actions);
                 (ended, debug, Some(feat))
@@ -703,14 +835,21 @@ impl TwoHandGestureEngine {
 
         let mut mouse = Vec::new();
         if !in_box {
+            // YOLO often drops the hand mid-pinch; still count it as a tap.
+            mouse.extend(self.complete_pinch_tap());
+            mouse.extend(self.flush_pending_click(timestamp, true));
             mouse.extend(self.release());
-            self.pinch_entry = false;
-            self.pinch_t0 = 0.0;
             self.right_click_held = false;
             self.middle_click_held = false;
             self.scroll_anchor = None;
             let mut debug = left_debug;
             debug.insert("right_pose".into(), pose);
+            debug.insert("pinch_index".into(), format!("{:.3}", feat.pinch_index));
+            debug.insert("pinch_middle".into(), format!("{:.3}", feat.pinch_middle));
+            debug.insert(
+                "fingers".into(),
+                format!("{:?}", feat.fingers),
+            );
             return TwoHandFrameOutput {
                 mouse_actions: mouse,
                 system_actions: left_actions,
@@ -727,6 +866,7 @@ impl TwoHandGestureEngine {
         }
 
         if pose == "fist" {
+            mouse.extend(self.complete_pinch_tap());
             mouse.extend(self.flush_pending_click(timestamp, true));
             mouse.extend(self.release());
         } else if pose == "pinch" {
@@ -744,6 +884,9 @@ impl TwoHandGestureEngine {
                 mouse.push(Action::move_to(cursor.0, cursor.1));
             }
         } else if pose == "right_click" {
+            // Switching into right-click cancels an in-progress pinch tap.
+            self.pinch_entry = false;
+            self.pinch_t0 = 0.0;
             mouse.extend(self.flush_pending_click(timestamp, true));
             if !self.right_click_held
                 && self.edge_discrete("right_click", timestamp, DISCRETE_COOLDOWN_S)
@@ -819,6 +962,9 @@ impl TwoHandGestureEngine {
         let overlay = pose_fsm(&pose);
         let mut debug = left_debug;
         debug.insert("right_pose".into(), pose);
+        debug.insert("pinch_index".into(), format!("{:.3}", feat.pinch_index));
+        debug.insert("pinch_middle".into(), format!("{:.3}", feat.pinch_middle));
+        debug.insert("fingers".into(), format!("{:?}", feat.fingers));
         TwoHandFrameOutput {
             mouse_actions: mouse,
             system_actions: left_actions,
@@ -862,9 +1008,14 @@ impl TwoHandGestureEngine {
         };
 
         let Some(right) = &assigned.right else {
-            let mut lost = self.flush_pending_click(timestamp, true);
+            // Detection drop mid-pinch was discarding clicks (common with YOLO@320).
+            let mut lost = self.complete_pinch_tap();
+            lost.extend(self.flush_pending_click(timestamp, true));
             lost.extend(self.release());
+            self.right_click_held = false;
+            self.middle_click_held = false;
             self.had_pointer = false;
+            self.right_pose = "idle".into();
             let overlay = if assigned.left.is_some() {
                 pose_fsm(&self.left_pose)
             } else {
@@ -899,6 +1050,16 @@ impl TwoHandGestureEngine {
     /// Test hook: force left pose classification.
     pub fn debug_force_left_pose(&mut self, pose: Option<&str>) {
         self.forced_left_pose = pose.map(|s| s.to_string());
+    }
+
+    /// Test hook: run right-hand pose classifier on synthetic features.
+    pub fn debug_classify_right(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
+        self.classify_right(feat, lm)
+    }
+
+    /// Test hook: run left-hand pose classifier on synthetic features.
+    pub fn debug_classify_left(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
+        self.classify_left(feat, lm)
     }
 }
 
@@ -1014,5 +1175,137 @@ mod tests {
         right[5] = [200.0, 200.0];
         right[8] = [200.0, 100.0];
         assert!(!indexes_form_x(&left, &right));
+    }
+
+    #[test]
+    fn left_index_point_is_workspace() {
+        use crate::features::HandFeatures;
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.config.pinch_threshold = 0.28;
+        eng.set_yolo_pinch_quirk(true);
+        let lm = synth_hand(HandLabel::Left, true).landmarks_px;
+        // Pure point: index up, others curled — thumb need not pinch middle.
+        let point = HandFeatures {
+            palm_scale: 90.0,
+            pinch_index: 1.0,
+            pinch_middle: 0.9,
+            index_reach: 1.2,
+            fingers: [false, true, false, false, false],
+        };
+        assert_eq!(eng.debug_classify_left(&point, &lm), "workspace");
+        // Peace (two fingers) is not workspace.
+        let peace = HandFeatures {
+            fingers: [false, true, true, false, false],
+            ..point
+        };
+        assert_eq!(eng.debug_classify_left(&peace, &lm), "peace");
+    }
+
+    #[test]
+    fn yolo_quirk_ok_with_index_still_open() {
+        use crate::features::HandFeatures;
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.config.pinch_threshold = 0.28;
+        eng.set_yolo_pinch_quirk(true);
+        let lm = synth_hand(HandLabel::Left, true).landmarks_px;
+        // Near tip-touch OK (user logs: real OK left_pinch≈0.15–0.33).
+        let okish = HandFeatures {
+            palm_scale: 90.0,
+            pinch_index: 0.28,
+            pinch_middle: 0.95,
+            index_reach: 1.0,
+            fingers: [true, true, true, true, true],
+        };
+        assert_eq!(eng.debug_classify_left(&okish, &lm), "ok");
+        // Approach / half-open must NOT fire OK.
+        let approach = HandFeatures {
+            pinch_index: 0.55,
+            pinch_middle: 0.95,
+            ..okish
+        };
+        assert_ne!(eng.debug_classify_left(&approach, &lm), "ok");
+        // Fully open hand → app_switch (not OK).
+        let open = HandFeatures {
+            pinch_index: 0.90,
+            pinch_middle: 0.95,
+            ..okish
+        };
+        assert_eq!(eng.debug_classify_left(&open, &lm), "app_switch");
+    }
+
+    #[test]
+    fn yolo_quirk_maps_collapsed_middle_tip_to_left_click() {
+        use crate::features::HandFeatures;
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.config.pinch_threshold = 0.28;
+        eng.set_yolo_pinch_quirk(true);
+        let lm = synth_hand(HandLabel::Right, true).landmarks_px;
+        // Near-touch: index tip close even if middle also collapses (YOLO).
+        let feat = HandFeatures {
+            palm_scale: 80.0,
+            pinch_index: 0.30,
+            pinch_middle: 0.24,
+            index_reach: 1.0,
+            fingers: [false, false, true, true, false], // index curled
+        };
+        assert_eq!(eng.debug_classify_right(&feat, &lm), "pinch");
+        // Approach / mid-air (user complaint) — must NOT left-click.
+        let approach = HandFeatures {
+            pinch_index: 0.45,
+            pinch_middle: 0.70,
+            fingers: [true, true, false, false, false],
+            ..feat
+        };
+        assert_ne!(eng.debug_classify_right(&approach, &lm), "pinch");
+        // Idle-ish collapse with index tip still far → must NOT left-click.
+        let spurious = HandFeatures {
+            pinch_index: 0.86,
+            pinch_middle: 0.22,
+            fingers: [true, false, true, false, false],
+            ..feat
+        };
+        assert_ne!(eng.debug_classify_right(&spurious, &lm), "pinch");
+        // True right-click: index extended, middle curled onto thumb.
+        let right = HandFeatures {
+            pinch_index: 0.85,
+            pinch_middle: 0.24,
+            fingers: [true, true, false, false, false],
+            ..feat
+        };
+        assert_eq!(eng.debug_classify_right(&right, &lm), "right_click");
+    }
+
+    #[test]
+    fn pinch_then_hand_lost_emits_click() {
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.update_config_dual(0.28, 2.5);
+        eng.config.pinch_threshold = 0.28;
+        let mut pinched = synth_hand(HandLabel::Right, true);
+        let cx = 900.0;
+        let cy = 360.0;
+        // Thumb tip ≈ index tip → pinch_index small; keep other tips extended.
+        pinched.landmarks_px[4] = [cx - 8.0, cy - 20.0];
+        pinched.landmarks_px[8] = [cx, cy - 24.0];
+        let with_hand = AssignedHands {
+            left: None,
+            right: Some(pinched),
+            rejected: vec![],
+        };
+        let mid = eng.process(&with_hand, 1.0, (1280, 720), false);
+        assert!(mid.in_box, "synth hand must be in-box for pinch_entry");
+        assert_eq!(eng.pose_debug().1, "pinch", "debug={:?}", mid.debug_state);
+        let lost = AssignedHands {
+            left: None,
+            right: None,
+            rejected: vec![],
+        };
+        let out = eng.process(&lost, 1.1, (1280, 720), false);
+        assert!(
+            out.mouse_actions
+                .iter()
+                .any(|a| a.type_ == ActionType::Click),
+            "expected Click after hand lost mid-pinch, got {:?}",
+            out.mouse_actions
+        );
     }
 }

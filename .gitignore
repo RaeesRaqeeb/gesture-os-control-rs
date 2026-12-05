@@ -7,7 +7,22 @@ models/*.tflite
 models/*.onnx
 models/*.task
 models/vosk-*/
+models/Older models/
 !models/README.md
 os-control.log
 *.pid
 .DS_Store
+
+!models/YOLO26_LICENSE.txt
+
+.venv-yolo/
+models/checkpoints/
+data/personal_hands/
+runs/
+__pycache__/
+probe-out/
+graphify-out/
+*.zip
+Untitled
+scripts/Untitled
+personal_hands_kaggle.zip

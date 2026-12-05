@@ -1,10 +1,25 @@
-//! Hand landmarker abstraction.
+//! Hand landmarker abstraction + Linux camera capture.
 //!
-//! Production path: quantized ONNX hand landmarker (see `models/README.md`).
-//! Cloud CI uses [`MockLandmarker`] so builds never need a camera or model blob.
+//! Production laptop path (default): V4L2 (`v4l`, YUYV→RGB) frames → in-process
+//! YOLO26 hand-pose via ONNX Runtime (`OrtHandLandmarker`, `--features ort`).
+//! Optional fallback: MediaPipe Tasks Python worker (`MpProcessLandmarker`).
+//! Cloud CI uses [`MockLandmarker`] / `--dry-run` (no camera or model blob).
+//!
+//! Select backend with `GESTURE_INFER=ort|mediapipe|hybrid` (default `ort` when
+//! the model file is present). Hybrid = YOLO every frame + MediaPipe on demand.
 
 use gesture_engine::{HandLabel, HandObservation};
 use thiserror::Error;
+
+mod capture;
+#[cfg(feature = "ort")]
+mod hybrid;
+mod mp_process;
+
+pub use capture::{CameraCapture, CaptureError, OwnedRgbFrame, V4lCamera};
+#[cfg(feature = "ort")]
+pub use hybrid::HybridLandmarker;
+pub use mp_process::MpProcessLandmarker;
 
 #[derive(Debug, Error)]
 pub enum InferError {
@@ -23,6 +38,11 @@ pub struct RgbFrame<'a> {
 
 pub trait HandLandmarker: Send {
     fn detect(&mut self, frame: &RgbFrame<'_>) -> Result<Vec<HandObservation>, InferError>;
+
+    /// Optional per-frame tag for live logs (e.g. hybrid `mp=1`).
+    fn debug_tag(&self) -> String {
+        String::new()
+    }
 }
 
 /// Deterministic stub for tests / headless CI.
@@ -58,7 +78,7 @@ pub struct OrtHandLandmarker;
 impl OrtHandLandmarker {
     pub fn load(_model_path: impl AsRef<std::path::Path>) -> Result<Self, InferError> {
         Err(InferError::Unavailable(
-            "rebuild with `--features ort` and place a quantized ONNX model under models/".into(),
+            "rebuild with `--features ort` (default) and place YOLO26 ONNX under models/".into(),
         ))
     }
 }
@@ -75,6 +95,30 @@ pub fn parse_hand_label(s: &str) -> Option<HandLabel> {
         "left" => Some(HandLabel::Left),
         "right" => Some(HandLabel::Right),
         _ => None,
+    }
+}
+
+/// Which landmarker backend to prefer for live sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InferBackend {
+    Ort,
+    MediaPipe,
+    /// YOLO every frame (cursor) + MediaPipe when left hand / probe needs accuracy.
+    Hybrid,
+}
+
+impl InferBackend {
+    /// Parse `GESTURE_INFER` (`ort` | `mediapipe` | `hybrid`). Default: `ort`.
+    pub fn from_env() -> Self {
+        match std::env::var("GESTURE_INFER")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "mediapipe" | "mp" | "python" => Self::MediaPipe,
+            "hybrid" | "both" | "yolo+mp" | "yolo_mp" => Self::Hybrid,
+            _ => Self::Ort,
+        }
     }
 }
 
@@ -106,5 +150,16 @@ mod tests {
         let out = m.detect(&frame).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].label, HandLabel::Right);
+    }
+
+    #[test]
+    fn flip_horizontal_swaps_edges() {
+        let mut frame = OwnedRgbFrame {
+            width: 2,
+            height: 1,
+            data: vec![1, 2, 3, 4, 5, 6],
+        };
+        frame.flip_horizontal_inplace();
+        assert_eq!(frame.data, vec![4, 5, 6, 1, 2, 3]);
     }
 }
