@@ -118,7 +118,9 @@ Always-on mic supervisor: say **wake up buddy** to start the CUDA session, **sle
 cargo build --release -p gesture-os-daemon --features ort-cuda
 
 # Foreground (logs in this terminal)
-./scripts/run_daemon_cuda.sh --screen 1920x1080 --camera 0
+./scripts/run_daemon_cuda.sh
+# or: GESTURE_SCREEN=1920x1080 GESTURE_CAMERA=0 ./scripts/run_daemon_cuda.sh
+# or: ./scripts/run_daemon_cuda.sh --screen 1920x1080 --camera 0
 
 # Or install as a user systemd service
 ./deploy/install.sh

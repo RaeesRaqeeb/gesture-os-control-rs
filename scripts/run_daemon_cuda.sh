@@ -30,6 +30,9 @@ export GESTURE_POINTER="${GESTURE_POINTER:-rel}"
 export GESTURE_MODEL="${GESTURE_MODEL:-models/best.onnx}"
 export GESTURE_ROOT="$ROOT"
 export GESTURE_DAEMON_CUDA=1
+# Defaults via env so CLI `--screen` / `--camera` in "$@" are not duplicated.
+export GESTURE_SCREEN="${GESTURE_SCREEN:-1920x1080}"
+export GESTURE_CAMERA="${GESTURE_CAMERA:-0}"
 
 # Vosk mic
 if [[ ! -x .venv-vosk/bin/python ]]; then
@@ -47,6 +50,7 @@ fi
 
 echo "daemon=$DAEMON"
 echo "session=$SESSION"
+echo "screen=$GESTURE_SCREEN camera=$GESTURE_CAMERA"
 echo "CUDA_LIB=$GESTURE_CUDA_LIB"
 echo "VOSK_PYTHON=$GESTURE_VOSK_PYTHON"
 echo "Say:  wake up buddy   → start GPU session"
@@ -55,6 +59,4 @@ exec "$DAEMON" \
   --session-bin "$SESSION" \
   --root "$ROOT" \
   --cuda \
-  --screen "${GESTURE_SCREEN:-1920x1080}" \
-  --camera "${GESTURE_CAMERA:-0}" \
   "$@"
