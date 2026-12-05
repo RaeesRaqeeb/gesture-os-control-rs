@@ -23,6 +23,18 @@ const POINTER_FREEZE_POSES: &[&str] = &[
     "scroll_down",
 ];
 
+/// Left-hand poses that own the interaction — freeze/cancel right pointer ops.
+const LEFT_SUPPRESS_POINTER_POSES: &[&str] = &[
+    "fist",
+    "ok",
+    "peace",
+    "shaka",
+    "app_switch",
+    "workspace",
+    "close_x",
+    "volume_set",
+];
+
 fn pose_fsm(pose: &str) -> FsmState {
     match pose {
         "open" => FsmState::Tracking,
@@ -151,6 +163,8 @@ pub struct TwoHandGestureEngine {
     /// YOLO@320 often puts the middle tip on the thumb/index pinch cluster, so
     /// `pinch_middle` looks smaller than `pinch_index` during a real left-click.
     yolo_pinch_quirk: bool,
+    /// True when a strong left system pose should freeze right pointer/clicks.
+    left_suppress_pointer: bool,
 }
 
 impl TwoHandGestureEngine {
@@ -189,6 +203,7 @@ impl TwoHandGestureEngine {
             forced_right_pose: None,
             forced_left_pose: None,
             yolo_pinch_quirk: false,
+            left_suppress_pointer: false,
             config,
         }
     }
@@ -347,6 +362,15 @@ impl TwoHandGestureEngine {
         vec![Action::click(pos.0, pos.1)]
     }
 
+    /// Drop pending pinch/click state without emitting a click (used when entering fist
+    /// or when left-hand system poses take over).
+    fn cancel_pending_clicks(&mut self) {
+        self.pending_click_t = None;
+        self.pending_click_pos = None;
+        self.pinch_entry = false;
+        self.pinch_t0 = 0.0;
+    }
+
     /// Finish a short pinch as a left-click (release / hand-lost / left ROI).
     fn complete_pinch_tap(&mut self) -> Vec<Action> {
         if self.pinch_entry && !self.dragging {
@@ -440,9 +464,10 @@ impl TwoHandGestureEngine {
         // approach frames (pi≈0.4–0.7) fire clicks before tips meet.
         let index_pinch = pi < thr
             || (pm < thr && !index && pi < thr * 1.25 && pi <= pm + 0.22);
-        // True middle-pinch right-click: index stays extended, middle closer than index.
+        // True middle-pinch right-click: index stays extended, middle tip clearly closer.
+        // Require a wider gap so fist/curl transitions don't ghost right-clicks.
         let right_click =
-            pm < thr * 1.05 && index && !middle && pi > pm + 0.08;
+            pm < thr * 0.95 && index && !middle && !ring && !pinky && pi > pm + 0.14;
         let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
 
         // Release a little above enter so a firm pinch doesn't chatter.
@@ -453,7 +478,13 @@ impl TwoHandGestureEngine {
             return "pinch".into();
         }
         // Prefer right-click when middle is clearly closer than index.
-        if self.right_pose == "right_click" && pm <= yolo_rel && index && pm + 0.05 < pi {
+        if self.right_pose == "right_click"
+            && pm <= yolo_rel
+            && index
+            && !ring
+            && !pinky
+            && pm + 0.10 < pi
+        {
             return "right_click".into();
         }
         if self.right_pose == "middle_click" && middle_click && pr <= rel {
@@ -570,6 +601,7 @@ impl TwoHandGestureEngine {
         let Some(left) = &assigned.left else {
             let ended = self.stop_app_switcher();
             self.left_pose = "idle".into();
+            self.left_suppress_pointer = false;
             self.fist_t0 = None;
             self.fist_fired = false;
             self.close_x_t0 = None;
@@ -586,6 +618,7 @@ impl TwoHandGestureEngine {
             {
                 let mut ended = self.stop_app_switcher();
                 self.left_pose = "close_x".into();
+                self.left_suppress_pointer = true;
                 let mut debug = HashMap::new();
                 debug.insert("left_pose".into(), "close_x".into());
                 if self.close_x_t0.is_none() {
@@ -635,6 +668,8 @@ impl TwoHandGestureEngine {
             .map(|r| r.score >= 0.85 && left.score < r.score * 0.55)
             .unwrap_or(false);
         let allow_left_system = left_strong_enough && !dominated;
+        self.left_suppress_pointer =
+            allow_left_system && LEFT_SUPPRESS_POINTER_POSES.contains(&pose.as_str());
         debug.insert(
             "left_system".into(),
             if allow_left_system {
@@ -919,8 +954,8 @@ impl TwoHandGestureEngine {
         }
 
         if pose == "fist" {
-            mouse.extend(self.complete_pinch_tap());
-            mouse.extend(self.flush_pending_click(timestamp, true));
+            // Entering fist must NOT convert a pending pinch into a click/right-click.
+            self.cancel_pending_clicks();
             mouse.extend(self.release());
         } else if pose == "pinch" {
             if !self.pinch_entry {
@@ -1060,11 +1095,20 @@ impl TwoHandGestureEngine {
             ((0, 0, 0, 0), self.mapping_roi(frame_w, frame_h))
         };
 
+        // While left fist / OK / app-switch / etc. is active, do not move or click
+        // with a (often ghost) right hand — that stole minimize and fired right-clicks.
+        let left_owns = self.left_suppress_pointer;
         let Some(right) = &assigned.right else {
             // Detection drop mid-pinch was discarding clicks (common with YOLO@320).
-            let mut lost = self.complete_pinch_tap();
-            lost.extend(self.flush_pending_click(timestamp, true));
-            lost.extend(self.release());
+            let lost = if left_owns {
+                self.cancel_pending_clicks();
+                self.release()
+            } else {
+                let mut m = self.complete_pinch_tap();
+                m.extend(self.flush_pending_click(timestamp, true));
+                m.extend(self.release());
+                m
+            };
             self.right_click_held = false;
             self.middle_click_held = false;
             self.had_pointer = false;
@@ -1088,6 +1132,32 @@ impl TwoHandGestureEngine {
                 indicator: indicator(overlay).into(),
             };
         };
+
+        if left_owns {
+            self.cancel_pending_clicks();
+            let mouse = self.release();
+            self.right_click_held = false;
+            self.middle_click_held = false;
+            self.scroll_anchor = None;
+            self.right_pose = "idle".into();
+            self.had_pointer = false;
+            let mut debug = left_debug;
+            debug.insert("right_pose".into(), "suppressed".into());
+            debug.insert("pointer".into(), "left_owns".into());
+            return TwoHandFrameOutput {
+                mouse_actions: mouse,
+                system_actions: left_actions,
+                pointer_owner: "none".into(),
+                debug_state: debug,
+                cursor: self.cursor,
+                tip_px: None,
+                in_box: false,
+                roi_px: roi,
+                left_roi_px: left_roi,
+                overlay_state: pose_fsm(&self.left_pose),
+                indicator: indicator(pose_fsm(&self.left_pose)).into(),
+            };
+        }
 
         let mut out = self.pointer_mouse(right, timestamp, left_actions, left_debug, frame_size);
         self.had_pointer = true;
@@ -1201,6 +1271,47 @@ mod tests {
             "expected MINIMIZE, got {:?}",
             out.system_actions
         );
+        assert_eq!(out.pointer_owner, "none");
+        assert!(
+            !out
+                .mouse_actions
+                .iter()
+                .any(|a| matches!(
+                    a.type_,
+                    ActionType::Move | ActionType::Click | ActionType::RightClick
+                )),
+            "left fist must suppress right pointer ops, got {:?}",
+            out.mouse_actions
+        );
+    }
+
+    #[test]
+    fn left_fist_cancels_pending_right_click_state() {
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.update_config_dual(0.28, 2.5);
+        eng.config.pinch_threshold = 0.28;
+        eng.set_yolo_pinch_quirk(true);
+        // Seed a pending left-click, then left fist must cancel it (not flush).
+        eng.pending_click_t = Some(1.0);
+        eng.pending_click_pos = Some((100, 200));
+        eng.pinch_entry = true;
+        eng.debug_force_left_pose(Some("fist"));
+        let assigned = AssignedHands {
+            left: Some(synth_hand(HandLabel::Left, false)),
+            right: Some(synth_hand(HandLabel::Right, true)),
+            rejected: vec![],
+        };
+        let out = eng.process(&assigned, 1.2, (1280, 720), false);
+        assert!(
+            !out
+                .mouse_actions
+                .iter()
+                .any(|a| a.type_ == ActionType::Click || a.type_ == ActionType::RightClick),
+            "pending click must be cancelled under left fist, got {:?}",
+            out.mouse_actions
+        );
+        assert!(eng.pending_click_t.is_none());
+        assert!(!eng.pinch_entry);
     }
 
     #[test]
