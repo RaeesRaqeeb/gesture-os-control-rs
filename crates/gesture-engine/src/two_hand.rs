@@ -534,17 +534,16 @@ impl TwoHandGestureEngine {
         if thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        // OK = middle/ring/pinky up + thumb≈index near touch (same idea as
-        // right-hand left-click). Old YOLO quirk (pi<0.78) fired before tips met.
+        // OK = middle/ring/pinky up + thumb≈index near tip-touch.
+        // Do NOT use the old YOLO escape (`!index || !thumb`) — ghost/partial
+        // hands (raising the right hand) often collapse landmarks and falsely OK.
         if middle && ring && pinky {
-            let ok_enter = thr * 1.15; // ~0.32 at ORT default thr=0.28
-            let ok_pinch = if self.yolo_pinch_quirk {
-                pi < ok_enter
-                    || (pi < thr * 1.30 && (!index || !thumb))
+            let ok_enter = if self.yolo_pinch_quirk {
+                thr // strict tip-touch (0.28 default)
             } else {
-                pi < ok_enter
+                thr * 1.15
             };
-            if ok_pinch {
+            if pi <= ok_enter {
                 return "ok".into();
             }
         }
@@ -614,6 +613,7 @@ impl TwoHandGestureEngine {
         let mut debug = HashMap::new();
         debug.insert("left_pose".into(), pose.clone());
         debug.insert("left_pinch_index".into(), format!("{:.3}", feat.pinch_index));
+        debug.insert("left_score".into(), format!("{:.2}", left.score));
         debug.insert(
             "left_fingers".into(),
             format!("{:?}", feat.fingers),
@@ -621,6 +621,28 @@ impl TwoHandGestureEngine {
         let prev = self.left_pose.clone();
         self.left_pose = pose.clone();
         let forced = self.forced_left_pose.is_some();
+        // Ghost second hands (e.g. raising only the right) often score ~0.25–0.35.
+        // Gate discrete left system actions on a higher score than role assignment.
+        let left_action_min = std::env::var("GESTURE_LEFT_ACTION_MIN_SCORE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0.55_f64);
+        let left_strong_enough = forced || left.score >= left_action_min;
+        // Also ignore a weak left when a much stronger right is present.
+        let dominated = assigned
+            .right
+            .as_ref()
+            .map(|r| r.score >= 0.85 && left.score < r.score * 0.55)
+            .unwrap_or(false);
+        let allow_left_system = left_strong_enough && !dominated;
+        debug.insert(
+            "left_system".into(),
+            if allow_left_system {
+                "allow".into()
+            } else {
+                "block".into()
+            },
+        );
 
         let mut ended = if pose != "app_switch" && pose != "volume_set" {
             self.stop_app_switcher()
@@ -637,7 +659,10 @@ impl TwoHandGestureEngine {
                 // OK = launcher toggle only. Workspace / app-switch are separate poses
                 // (index-point `workspace`, open-palm `app_switch`).
                 let mut actions = Vec::new();
-                if forced || (prev != "ok" && self.edge_discrete("ok", timestamp, DISCRETE_COOLDOWN_S))
+                if allow_left_system
+                    && (forced
+                        || (prev != "ok"
+                            && self.edge_discrete("ok", timestamp, DISCRETE_COOLDOWN_S)))
                 {
                     actions.push(SystemAction::new(SystemActionType::ToggleLauncher));
                 }
@@ -647,16 +672,20 @@ impl TwoHandGestureEngine {
                 (ended, debug, Some(feat))
             }
             "peace" => {
-                if forced
-                    || (prev != "peace" && self.edge_discrete("peace", timestamp, DISCRETE_COOLDOWN_S))
+                if allow_left_system
+                    && (forced
+                        || (prev != "peace"
+                            && self.edge_discrete("peace", timestamp, DISCRETE_COOLDOWN_S)))
                 {
                     ended.push(SystemAction::new(SystemActionType::ToggleVolumeUnlock));
                 }
                 (ended, debug, Some(feat))
             }
             "shaka" => {
-                if forced
-                    || (prev != "shaka" && self.edge_discrete("shaka", timestamp, DISCRETE_COOLDOWN_S))
+                if allow_left_system
+                    && (forced
+                        || (prev != "shaka"
+                            && self.edge_discrete("shaka", timestamp, DISCRETE_COOLDOWN_S)))
                 {
                     ended.push(SystemAction::new(SystemActionType::LockAllControls));
                 }
@@ -664,7 +693,10 @@ impl TwoHandGestureEngine {
             }
             "fist" => {
                 let mut actions = Vec::new();
-                if prev != "fist" || self.fist_t0.is_none() {
+                if !allow_left_system {
+                    self.fist_t0 = None;
+                    self.fist_fired = false;
+                } else if prev != "fist" || self.fist_t0.is_none() {
                     self.fist_t0 = Some(timestamp);
                     self.fist_fired = false;
                 } else if !self.fist_fired
@@ -677,6 +709,11 @@ impl TwoHandGestureEngine {
                 (ended, debug, Some(feat))
             }
             "workspace" => {
+                if !allow_left_system {
+                    self.tab_anchor_x = None;
+                    self.tab_anchor_y = None;
+                    return (ended, debug, Some(feat));
+                }
                 let index_x = left.landmarks_px[INDEX_TIP][0];
                 let index_y = left.landmarks_px[INDEX_TIP][1];
                 let mut actions = Vec::new();
@@ -735,6 +772,10 @@ impl TwoHandGestureEngine {
             "app_switch" | "volume_set" => {
                 // Open palm: app switcher only (SetVolume stays disabled).
                 let _ = volume_unlocked;
+                if !allow_left_system {
+                    let _ = self.stop_app_switcher();
+                    return (ended, debug, Some(feat));
+                }
                 let (palm_x, _) = Self::palm_anchor(&left.landmarks_px);
                 let mut actions = Vec::new();
                 if forced {
