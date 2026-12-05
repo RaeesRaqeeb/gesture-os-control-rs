@@ -12,6 +12,9 @@ pub struct GestureConfig {
     pub roi_placement: RoiPlacement,
     pub box_tolerance: f64,
     pub frame_edge_margin: f64,
+    /// Amplify hand→screen mapping around the ROI centre (`1.0` = linear).
+    /// `1.4` reaches screen edges with less arm travel.
+    pub pointer_gain: f64,
     pub min_cutoff: f64,
     pub beta: f64,
     pub d_cutoff: f64,
@@ -36,10 +39,11 @@ impl Default for GestureConfig {
             right_click_cooldown: 0.60,
             scroll_sensitivity: 18.0,
             scroll_deadzone: 0.12,
-            roi_margin: 0.22,
+            roi_margin: 0.12,
             roi_placement: RoiPlacement::Center,
             box_tolerance: 0.06,
             frame_edge_margin: 0.01,
+            pointer_gain: 1.35,
             min_cutoff: 0.8,
             beta: 0.020,
             d_cutoff: 1.0,

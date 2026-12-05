@@ -281,22 +281,39 @@ impl LinuxPointer {
         })
     }
 
-    fn move_to(&mut self, mut x: i32, mut y: i32) -> Result<(), InputError> {
+    fn move_to(&mut self, x: i32, y: i32) -> Result<(), InputError> {
         let (w, h) = self.screen;
-        x = x.clamp(0, w - 1);
-        y = y.clamp(0, h - 1);
         match self.mode {
             PointerMode::Absolute => {
-                write_event(&self.fd, EV_ABS, ABS_X, x)?;
-                write_event(&self.fd, EV_ABS, ABS_Y, y)?;
+                let cx = x.clamp(0, w - 1);
+                let cy = y.clamp(0, h - 1);
+                write_event(&self.fd, EV_ABS, ABS_X, cx)?;
+                write_event(&self.fd, EV_ABS, ABS_Y, cy)?;
                 syn(&self.fd)?;
-                self.last_pos = Some((x, y));
+                self.last_pos = Some((cx, cy));
                 Ok(())
             }
             PointerMode::Relative => {
+                // Keep an unclamped logical position so ROI overshoot still produces
+                // deltas when the OS cursor is stuck short of the screen edge.
                 if let Some((lx, ly)) = self.last_pos {
-                    let dx = x - lx;
-                    let dy = y - ly;
+                    let mut dx = x - lx;
+                    let mut dy = y - ly;
+                    // Soft edge nudge: if target is past the screen and last was already
+                    // at/near the edge, keep a small push so relative drift can catch up.
+                    if x >= w - 1 && lx >= w - 2 && dx <= 0 {
+                        dx = 2;
+                    } else if x <= 0 && lx <= 1 && dx >= 0 {
+                        dx = -2;
+                    }
+                    if y >= h - 1 && ly >= h - 2 && dy <= 0 {
+                        dy = 2;
+                    } else if y <= 0 && ly <= 1 && dy >= 0 {
+                        dy = -2;
+                    }
+                    // Cap per-frame jump to avoid teleports after tracking gaps.
+                    dx = dx.clamp(-120, 120);
+                    dy = dy.clamp(-120, 120);
                     if dx != 0 || dy != 0 {
                         write_event(&self.fd, EV_REL, REL_X, dx)?;
                         write_event(&self.fd, EV_REL, REL_Y, dy)?;

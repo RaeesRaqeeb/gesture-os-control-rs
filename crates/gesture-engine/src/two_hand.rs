@@ -230,7 +230,8 @@ impl TwoHandGestureEngine {
     pub fn release(&mut self) -> Vec<Action> {
         let mut actions = Vec::new();
         if self.dragging {
-            actions.push(Action::mouse_up(self.cursor.0, self.cursor.1));
+            let (cx, cy) = self.clamp_i(self.cursor.0, self.cursor.1);
+            actions.push(Action::mouse_up(cx, cy));
         }
         self.dragging = false;
         self.pinch_entry = false;
@@ -243,10 +244,10 @@ impl TwoHandGestureEngine {
         actions
     }
 
-    fn clamp(&self, x: f64, y: f64) -> (i32, i32) {
+    fn clamp_i(&self, x: i32, y: i32) -> (i32, i32) {
         (
-            x.round().clamp(0.0, (self.screen_w - 1) as f64) as i32,
-            y.round().clamp(0.0, (self.screen_h - 1) as f64) as i32,
+            x.clamp(0, self.screen_w - 1),
+            y.clamp(0, self.screen_h - 1),
         )
     }
 
@@ -291,9 +292,17 @@ impl TwoHandGestureEngine {
 
     fn map_to_screen(&self, x: f64, y: f64, frame_w: i32, frame_h: i32) -> (f64, f64) {
         let (x0, y0, x1, y1) = self.mapping_roi(frame_w, frame_h);
-        let nx = ((x - x0 as f64) / (x1 - x0).max(1) as f64).clamp(0.0, 1.0);
-        let ny = ((y - y0 as f64) / (y1 - y0).max(1) as f64).clamp(0.0, 1.0);
-        (nx * (self.screen_w - 1) as f64, ny * (self.screen_h - 1) as f64)
+        // Allow nx/ny outside 0..1 when the hand is past the ROI — relative uinput
+        // uses that overshoot to keep pushing past a soft edge wall.
+        let mut nx = (x - x0 as f64) / (x1 - x0).max(1) as f64;
+        let mut ny = (y - y0 as f64) / (y1 - y0).max(1) as f64;
+        let g = self.config.pointer_gain.max(0.25);
+        nx = 0.5 + (nx - 0.5) * g;
+        ny = 0.5 + (ny - 0.5) * g;
+        (
+            nx * (self.screen_w - 1) as f64,
+            ny * (self.screen_h - 1) as f64,
+        )
     }
 
     fn hand_cut_off(&self, lm: &LandmarksPx, frame_w: i32, frame_h: i32) -> bool {
@@ -343,7 +352,8 @@ impl TwoHandGestureEngine {
         if self.pinch_entry && !self.dragging {
             self.pinch_entry = false;
             self.pinch_t0 = 0.0;
-            return vec![Action::click(self.cursor.0, self.cursor.1)];
+            let (cx, cy) = self.clamp_i(self.cursor.0, self.cursor.1);
+            return vec![Action::click(cx, cy)];
         }
         self.pinch_entry = false;
         self.pinch_t0 = 0.0;
@@ -786,7 +796,9 @@ impl TwoHandGestureEngine {
             let (mx, my) = self.map_to_screen(palm.0, palm.1, frame_w, frame_h);
             let fx = self.fx.filter(mx, timestamp);
             let fy = self.fy.filter(my, timestamp);
-            self.cursor = self.clamp(fx, fy);
+            // Keep unclamped logical coords so relative uinput can overshoot the
+            // screen edge (fixes the "invisible wall" when deltas desync).
+            self.cursor = (fx.round() as i32, fy.round() as i32);
         }
         (
             self.cursor,
