@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # Download / export YOLO26 hand-pose ONNX for the ort backend.
-# Prefers a CPU-friendly imgsz=320 export from the poptoz hand-finetuned .pt.
+# Prefers a CPU-friendly imgsz=320 export from the community hand-finetuned .pt.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 MODELS="$ROOT/models"
 CKPT="$MODELS/checkpoints"
 mkdir -p "$MODELS" "$CKPT"
 
-# poptoz fine-tune of Ultralytics YOLO26s-pose on Hand Keypoints (MediaPipe order).
+# Community YOLO26s-pose hand fine-tune (MediaPipe-order 21 kpts):
+#   GitHub: https://github.com/vbalab/YOLO26s-pose-hands
+#   HF (this script): poptoz/yolo26-hand-pose-face-detection
 # Weights inherit Ultralytics AGPL-3.0 (or Ultralytics Enterprise). See models/README.md.
 REPO="${YOLO26_HF_REPO:-poptoz/yolo26-hand-pose-face-detection}"
 IMGSZ="${YOLO26_IMGSZ:-320}" # 320 (default, faster CPU) | 416 | 640
 
 echo "==> license: Ultralytics YOLO26 base → AGPL-3.0 (or Enterprise)"
-echo "    repo: https://huggingface.co/${REPO}"
+echo "    GitHub fine-tune: https://github.com/vbalab/YOLO26s-pose-hands"
+echo "    HF weights: https://huggingface.co/${REPO}"
 
 PT="$CKPT/yolo26_hand_pose.pt"
 PT_URL="https://huggingface.co/${REPO}/resolve/main/checkpoints/yolo26_hand_pose.pt"
