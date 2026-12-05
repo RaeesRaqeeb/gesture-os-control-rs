@@ -27,28 +27,21 @@ ONNX Runtime (`ort`) is enabled by default. Without it:
 cargo build -p gesture-os-daemon --no-default-features --features camera
 ```
 
-## Models (not in git)
+## Models
 
-**Weight files (`.onnx`, `.pt`, `.task`) are gitignored.** The repo’s `models/` tree holds docs and license text only.
-
-| Asset | How to obtain |
-|-------|----------------|
-| Stock YOLO26 hand-pose | `./scripts/download_yolo26_hand_pose.sh` |
-| MediaPipe Tasks | `./scripts/download_model.sh` |
-| Fine-tuned export (4k+ gesture frames) | Train via [`scripts/finetune/README.md`](scripts/finetune/README.md), or place an existing export under `models/` |
-
-Recommended live files after fine-tuning on **4k+** labeled gestures:
+YOLO ONNX exports and train checkpoints are **included under `models/`** (AGPL-3.0 Ultralytics base — see `models/YOLO26_LICENSE.txt`).
 
 | File | Role |
 |------|------|
-| `models/best.onnx` | Preferred live model (copy of the 416 fine-tune) |
+| `models/best.onnx` | Preferred live model (416 fine-tune on 4k+ gestures) |
 | `models/yolo26_hand_pose_416_4k+_data.onnx` | Fine-tune @416 (quality) |
 | `models/yolo26_hand_pose_320_4k+_data.onnx` | Fine-tune @320 (faster on CPU) |
-| `models/yolo26_hand_pose_416.onnx` | Stock baseline @416 |
+| `models/yolo26_hand_pose_416.onnx` / `_320.onnx` | Stock baseline |
+| `models/checkpoints/*.pt` | Ultralytics checkpoints for continued fine-tune |
 
-The session prefers fine-tune / `best.onnx` over stock when those files exist. Override with `GESTURE_MODEL`.
-
-Ultralytics YOLO26 weights are **AGPL-3.0** (or Enterprise) — see `models/YOLO26_LICENSE.txt`.
+MediaPipe `.task` is optional (`./scripts/download_model.sh`).  
+Re-export / retrain: [`scripts/finetune/README.md`](scripts/finetune/README.md).  
+Override path: `export GESTURE_MODEL=models/best.onnx`.
 
 ## Run (Linux desktop)
 

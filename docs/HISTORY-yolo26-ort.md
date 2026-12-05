@@ -9,7 +9,7 @@ Engineering notes for the YOLO26 ONNX Runtime landmarker path: why it was added,
 | Default landmarker | YOLO26s-pose ONNX via in-process ORT (`GESTURE_INFER=ort`) |
 | MediaPipe | Optional fallback / hybrid teacher for fine-tune labels |
 | Fine-tune | Distill on **4k+ labeled gesture frames** when tip accuracy needs it |
-| Weights in git | **Not shipped** — download or train locally (`models/README.md`) |
+| Weights in git | YOLO ONNX + checkpoints under `models/` (AGPL); see `models/README.md` |
 
 ## Latency (CPU ORT, typical laptop)
 
