@@ -1,15 +1,17 @@
 [Unit]
-Description=Gesture OS Control voice supervisor (Rust)
+Description=Gesture OS Control voice supervisor (wake up buddy / sleep buddy)
 After=default.target sound.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/gesture-os-daemon
+WorkingDirectory=%h/gesture-os-control-rs
+ExecStart=%h/gesture-os-control-rs/scripts/run_daemon_cuda.sh
 Restart=on-failure
-RestartSec=2
+RestartSec=3
 Environment=RUST_LOG=info
 Environment=GESTURE_SCREEN=1920x1080
-# Optional: GESTURE_MODEL=%h/.local/share/gesture-os-control/hand_landmarker_lite.onnx
+Environment=GESTURE_CAMERA=0
+Environment=GESTURE_DAEMON_CUDA=1
 
 [Install]
 WantedBy=default.target

@@ -1,12 +1,13 @@
 //! Offline wake/sleep voice gate.
 //!
-//! Production Python uses Vosk + mic energy gate (`voice_commands.py`).
-//! This crate ports phrase parsing fully and ships a [`MockVoiceListener`]
-//! for CI. A Vosk FFI backend can plug into [`VoiceListener`] later without
-//! changing the daemon loop.
+//! Phrase parsing matches the Python lab. Live mic uses a Python Vosk worker
+//! ([`vosk_process::VoskProcessVoiceListener`]); CI uses [`MockVoiceListener`].
 
 use gesture_engine::VoiceCommand;
 use std::collections::VecDeque;
+
+mod vosk_process;
+pub use vosk_process::{default_vosk_paths, VoskProcessVoiceListener};
 
 const WAKE: &[&str] = &["wake", "wake up", "wake up buddy", "wakeup buddy"];
 const SLEEP: &[&str] = &["sleep", "sleep time", "sleep time buddy", "sleep buddy"];
@@ -132,6 +133,10 @@ mod tests {
     fn sleep_phrases() {
         assert_eq!(
             parse_voice_command("sleep time", 0.91),
+            Some(VoiceCommand::VoiceDeactivate)
+        );
+        assert_eq!(
+            parse_voice_command("sleep buddy", 0.9),
             Some(VoiceCommand::VoiceDeactivate)
         );
     }

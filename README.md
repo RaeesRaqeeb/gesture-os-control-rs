@@ -11,7 +11,7 @@ Headless Linux gesture control: webcam → hand landmarker → two-hand gestures
 | `gesture-engine` | Gesture FSM, control gate, hand role assigner |
 | `gesture-input` | Linux `/dev/uinput` absolute mouse + key combos |
 | `gesture-infer` | V4L2 capture + YOLO26/ORT landmarker (default) + MediaPipe worker fallback |
-| `gesture-voice` | Wake/sleep phrase parsing (**live microphone deferred**) |
+| `gesture-voice` | Wake/sleep phrases + live Vosk mic worker (`wake up buddy` / `sleep buddy`) |
 | `gesture-os-daemon` | Binaries: `gesture-os-daemon` (supervisor), `gesture-os-session` (session) |
 
 ## Build
@@ -106,6 +106,28 @@ Measured 2026-12-05 (Asia/Karachi) with `./scripts/bench_ort_detect.sh` and live
 | CUDA ORT | `CUDAExecutionProvider` (+ CPU fallback listed) | 11.6 ms | 13.6 ms | 11.8 ms | ≈86.5 |
 
 **Live session (CUDA, armed):** after first-frame CUDA warmup (~900 ms once), steady `ort_run_ms≈14–15` and end-to-end ~15–30 FPS (camera / grab limited, not ORT). Look for log lines `prefer_cuda=true` and `preloaded CUDA/cuDNN dylibs`.
+
+### Voice daemon (background, GPU)
+
+Always-on mic supervisor: say **wake up buddy** to start the CUDA session, **sleep buddy** to stop it.
+
+```bash
+# One-time
+./scripts/setup_ort_cuda_libs.sh
+./scripts/setup_vosk_voice.sh          # vosk + small EN model (~40 MB)
+cargo build --release -p gesture-os-daemon --features ort-cuda
+
+# Foreground (logs in this terminal)
+./scripts/run_daemon_cuda.sh --screen 1920x1080 --camera 0
+
+# Or install as a user systemd service
+./deploy/install.sh
+systemctl --user daemon-reload
+systemctl --user enable --now gesture-os-control.service
+journalctl --user -u gesture-os-control.service -f
+```
+
+Needs mic capture (`pw-record` or `parec`), `/dev/video*`, and `/dev/uinput`.
 
 Needs `/dev/video*` and `/dev/uinput` access for the live session.
 

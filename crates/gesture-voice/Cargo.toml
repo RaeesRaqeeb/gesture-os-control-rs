@@ -3,10 +3,11 @@ name = "gesture-voice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Wake/sleep voice gate (parse + mock listener; Vosk optional later)"
+description = "Wake/sleep voice gate (parse + mock + live Vosk mic worker)"
 
 [dependencies]
 gesture-engine = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
