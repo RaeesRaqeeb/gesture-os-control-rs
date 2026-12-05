@@ -11,6 +11,7 @@ os-control.log
 .DS_Store
 
 .venv-yolo/
+.venv-ort-cuda/
 data/personal_hands/
 runs/
 __pycache__/

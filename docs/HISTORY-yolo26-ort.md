@@ -37,8 +37,14 @@ DEVICE=cuda GESTURE_MODEL=models/best.onnx ./scripts/bench_ort_gpu.sh
 GESTURE_MODEL=models/best.onnx ./scripts/bench_ort_detect.sh
 ```
 
-Python microbench pulls `onnxruntime-gpu[cuda,cudnn]` via `uv` and calls `preload_dlls()`.  
-Rust `ort-cuda` needs CUDA toolkit ≥13.2 + cuDNN ≥9.23 on `PATH` for the live session binary.
+Python microbench pulls `onnxruntime-gpu[cuda,cudnn]` via `uv` and calls `preload_dlls()`.
+
+Rust `ort-cuda` needs the same CUDA 13 + cuDNN 9 **shared libs** on the loader path. Without them the CUDA EP registers as preferred but **falls back to CPU** (~70 ms @416 / ~14 FPS — slower than MediaPipe). Fix:
+
+```bash
+./scripts/setup_ort_cuda_libs.sh
+./scripts/run_session_cuda.sh --screen 1920x1080 --camera 0 --arm
+```
 
 ## Fine-tune (4k+ gestures)
 
