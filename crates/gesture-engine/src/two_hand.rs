@@ -199,6 +199,23 @@ impl TwoHandGestureEngine {
         self.fy.d_cutoff = self.config.d_cutoff;
     }
 
+    /// Loosen finger open/close hysteresis (YOLO landmarks are noisier than MediaPipe).
+    pub fn set_finger_hysteresis(
+        &mut self,
+        finger_open: f64,
+        finger_close: f64,
+        thumb_open: f64,
+        thumb_close: f64,
+    ) {
+        self.right_detector = FingerStateDetector::new(finger_open, finger_close, thumb_open, thumb_close);
+        self.left_detector = FingerStateDetector::new(finger_open, finger_close, thumb_open, thumb_close);
+    }
+
+    /// Snapshot of last poses for live diagnostics.
+    pub fn pose_debug(&self) -> (String, String) {
+        (self.left_pose.clone(), self.right_pose.clone())
+    }
+
     pub fn release(&mut self) -> Vec<Action> {
         let mut actions = Vec::new();
         if self.dragging {
@@ -461,6 +478,11 @@ impl TwoHandGestureEngine {
             .unwrap_or_else(|| self.classify_left(&feat, &left.landmarks_px));
         let mut debug = HashMap::new();
         debug.insert("left_pose".into(), pose.clone());
+        debug.insert("left_pinch_index".into(), format!("{:.3}", feat.pinch_index));
+        debug.insert(
+            "left_fingers".into(),
+            format!("{:?}", feat.fingers),
+        );
         let prev = self.left_pose.clone();
         self.left_pose = pose.clone();
         let forced = self.forced_left_pose.is_some();
@@ -711,6 +733,12 @@ impl TwoHandGestureEngine {
             self.scroll_anchor = None;
             let mut debug = left_debug;
             debug.insert("right_pose".into(), pose);
+            debug.insert("pinch_index".into(), format!("{:.3}", feat.pinch_index));
+            debug.insert("pinch_middle".into(), format!("{:.3}", feat.pinch_middle));
+            debug.insert(
+                "fingers".into(),
+                format!("{:?}", feat.fingers),
+            );
             return TwoHandFrameOutput {
                 mouse_actions: mouse,
                 system_actions: left_actions,
@@ -819,6 +847,9 @@ impl TwoHandGestureEngine {
         let overlay = pose_fsm(&pose);
         let mut debug = left_debug;
         debug.insert("right_pose".into(), pose);
+        debug.insert("pinch_index".into(), format!("{:.3}", feat.pinch_index));
+        debug.insert("pinch_middle".into(), format!("{:.3}", feat.pinch_middle));
+        debug.insert("fingers".into(), format!("{:?}", feat.fingers));
         TwoHandFrameOutput {
             mouse_actions: mouse,
             system_actions: left_actions,

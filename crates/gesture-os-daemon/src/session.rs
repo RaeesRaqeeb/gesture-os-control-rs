@@ -279,9 +279,36 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         if arm {
             gate.handle_voice(VoiceCommand::VoiceActivate);
         }
-        let mut roles = RoleAssigner::default();
+        // YOLO box conf often sits ~0.3–0.6; MediaPipe-tuned 0.5 rejected many hands
+        // (logs showed labels=["left"] with roles_left=false → no OK / system gestures).
+        let role_min = std::env::var("GESTURE_ROLE_MIN_SCORE")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(if matches!(backend, InferBackend::Ort) {
+                0.25
+            } else {
+                0.5
+            });
+        let mut roles = RoleAssigner::new(role_min, 0.01, 3);
         let mut engine = TwoHandGestureEngine::new(screen, None);
         engine.update_config_dual(0.28, 2.5);
+        if matches!(backend, InferBackend::Ort) {
+            // YOLO fingertip spacing rarely reaches MediaPipe's tight 0.26 pinch.
+            let pinch = std::env::var("GESTURE_PINCH_THRESHOLD")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.40);
+            engine.config.pinch_threshold = pinch;
+            // Slightly easier "finger open" so OK (middle/ring/pinky up) can fire.
+            engine.set_finger_hysteresis(1.12, 1.00, 1.00, 0.88);
+            // Dual ROI treats any landmark near the frame edge as cut-off → no clicks.
+            engine.config.frame_edge_margin = 0.002;
+            info!(
+                pinch_threshold = pinch,
+                role_min_score = role_min,
+                "YOLO/ORT gesture thresholds loosened vs MediaPipe defaults"
+            );
+        }
 
         let (cw, ch) = cam.frame_size();
         info!(
@@ -347,6 +374,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             let assigned = roles.assign(&obs, (fw, fh));
             let frame_out =
                 engine.process(&assigned, now, (fw, fh), gate.state.volume_unlocked);
+            let (left_pose, right_pose) = engine.pose_debug();
             let (mouse, system, state) = gate.route(&frame_out);
             let engine_ms = t_engine.elapsed().as_secs_f64() * 1000.0;
 
@@ -381,12 +409,41 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     frames_since_log as f64 / elapsed
                 };
                 let labels: Vec<&str> = obs.iter().map(|h| h.label.as_str()).collect();
+                let scores: Vec<String> = obs
+                    .iter()
+                    .map(|h| format!("{:.2}", h.score))
+                    .collect();
+                let rejected = assigned.rejected.len();
+                let pinch_i = frame_out
+                    .debug_state
+                    .get("pinch_index")
+                    .cloned()
+                    .unwrap_or_else(|| "-".into());
+                let pinch_m = frame_out
+                    .debug_state
+                    .get("pinch_middle")
+                    .cloned()
+                    .unwrap_or_else(|| "-".into());
+                let fingers = frame_out
+                    .debug_state
+                    .get("fingers")
+                    .or_else(|| frame_out.debug_state.get("left_fingers"))
+                    .cloned()
+                    .unwrap_or_else(|| "-".into());
                 info!(
                     frames,
                     hands = obs.len(),
                     ?labels,
+                    ?scores,
                     roles_left = assigned.left.is_some(),
                     roles_right = assigned.right.is_some(),
+                    rejected,
+                    left_pose = %left_pose,
+                    right_pose = %right_pose,
+                    in_box = frame_out.in_box,
+                    pinch_index = %pinch_i,
+                    pinch_middle = %pinch_m,
+                    fingers = %fingers,
                     armed = state.armed,
                     mouse = mouse.len(),
                     system = system.len(),
