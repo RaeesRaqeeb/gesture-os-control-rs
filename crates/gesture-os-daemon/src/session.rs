@@ -331,11 +331,12 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             } else {
                 0.25
             });
-        // Soft edge margin — left OK near frame edge was often rejected=1.
+        // MediaPipe: keep a small inside margin. ORT/YOLO: 0 — any tip near the
+        // bottom/side of 640×480 was rejected=1 (margin 0.5% ≈ 3px) and killed OK.
         let edge = if matches!(backend, InferBackend::MediaPipe) {
             0.02
         } else {
-            0.005
+            0.0
         };
         let mut roles = RoleAssigner::new(role_min, edge, 3);
         let mut engine = TwoHandGestureEngine::new(screen, None);
