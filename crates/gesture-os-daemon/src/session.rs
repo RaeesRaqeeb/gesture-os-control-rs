@@ -180,7 +180,29 @@ fn resolve_onnx_model(
     backend: InferBackend,
 ) -> PathBuf {
     if let Some(p) = explicit {
-        return p.clone();
+        let candidates = [
+            p.clone(),
+            root.join(p),
+            // Common typo: persona → personal
+            PathBuf::from(p.to_string_lossy().replace("persona_", "personal_")),
+            root.join(p.to_string_lossy().replace("persona_", "personal_")),
+        ];
+        for c in candidates {
+            if c.is_file() {
+                if c.as_path() != p.as_path() {
+                    warn!(
+                        requested = %p.display(),
+                        using = %c.display(),
+                        "GESTURE_MODEL path missing or typo-corrected; using existing file"
+                    );
+                }
+                return c;
+            }
+        }
+        warn!(
+            requested = %p.display(),
+            "GESTURE_MODEL not found — ignoring and picking a model under models/"
+        );
     }
     // GESTURE_YOLO_IMGSZ=320|416|640 — hybrid defaults to 320 (MP covers left tips).
     let default_sz = if matches!(backend, InferBackend::Hybrid) {

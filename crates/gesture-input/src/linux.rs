@@ -28,12 +28,47 @@ const EV_ABS: u16 = 0x03;
 const SYN_REPORT: u16 = 0;
 const ABS_X: u16 = 0x00;
 const ABS_Y: u16 = 0x01;
+const REL_X: u16 = 0x00;
+const REL_Y: u16 = 0x01;
 const REL_WHEEL: u16 = 0x08;
 const REL_WHEEL_HI_RES: u16 = 0x0b;
 const BTN_LEFT: u16 = 0x110;
 const BTN_RIGHT: u16 = 0x111;
 const BTN_MIDDLE: u16 = 0x112;
 const INPUT_PROP_POINTER: u16 = 0x00;
+
+/// How to drive the virtual pointer.
+///
+/// GNOME Wayland often ignores absolute `ABS_X`/`ABS_Y` uinput mice (they show up
+/// as `js*` joysticks). Relative `REL_X`/`REL_Y` deltas behave like a normal mouse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PointerMode {
+    Absolute,
+    Relative,
+}
+
+fn detect_pointer_mode() -> PointerMode {
+    match std::env::var("GESTURE_POINTER")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "abs" | "absolute" => PointerMode::Absolute,
+        "rel" | "relative" => PointerMode::Relative,
+        _ => {
+            // auto: prefer relative on Wayland / GNOME Wayland sessions
+            let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some()
+                || std::env::var("XDG_SESSION_TYPE")
+                    .map(|t| t.eq_ignore_ascii_case("wayland"))
+                    .unwrap_or(false);
+            if wayland {
+                PointerMode::Relative
+            } else {
+                PointerMode::Absolute
+            }
+        }
+    }
+}
 
 const KEY_LEFTCTRL: u16 = 29;
 const KEY_LEFTSHIFT: u16 = 42;
@@ -142,12 +177,16 @@ fn syn(fd: &OwnedFd) -> Result<(), InputError> {
 pub struct LinuxPointer {
     fd: OwnedFd,
     screen: (i32, i32),
+    mode: PointerMode,
+    /// Last absolute target (for relative deltas). `None` until the first move.
+    last_pos: Option<(i32, i32)>,
     mouse_held: bool,
     scroll_accum: f64,
 }
 
 impl LinuxPointer {
     pub fn open(screen: (i32, i32)) -> Result<Self, InputError> {
+        let mode = detect_pointer_mode();
         let file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -158,37 +197,52 @@ impl LinuxPointer {
         let raw = fd.as_raw_fd();
 
         ioctl_set(raw, UI_SET_EVBIT, EV_KEY as u64)?;
-        ioctl_set(raw, UI_SET_EVBIT, EV_ABS as u64)?;
         ioctl_set(raw, UI_SET_EVBIT, EV_REL as u64)?;
         for code in [BTN_LEFT, BTN_RIGHT, BTN_MIDDLE] {
             ioctl_set(raw, UI_SET_KEYBIT, code as u64)?;
         }
-        ioctl_set(raw, UI_SET_ABSBIT, ABS_X as u64)?;
-        ioctl_set(raw, UI_SET_ABSBIT, ABS_Y as u64)?;
+        // Relative axes always — needed for Wayland and for scroll.
+        ioctl_set(raw, UI_SET_RELBIT, REL_X as u64)?;
+        ioctl_set(raw, UI_SET_RELBIT, REL_Y as u64)?;
         ioctl_set(raw, UI_SET_RELBIT, REL_WHEEL as u64)?;
         ioctl_set(raw, UI_SET_RELBIT, REL_WHEEL_HI_RES as u64)?;
-        ioctl_set(raw, UI_SET_PROPBIT, INPUT_PROP_POINTER as u64)?;
+        // Match a real USB mouse: do NOT set INPUT_PROP_POINTER. With ABS + high
+        // resolution, udev previously advertised a ~19×10 mm "tablet" and GNOME
+        // Wayland effectively ignored / clamped the pointer.
 
-        let (w, h) = screen;
-        for (code, max) in [(ABS_X, (w - 1).max(1)), (ABS_Y, (h - 1).max(1))] {
-            let setup = UinputAbsSetup {
-                code,
-                _pad: 0,
-                absinfo: InputAbsinfo {
-                    value: 0,
-                    minimum: 0,
-                    maximum: max,
-                    fuzz: 0,
-                    flat: 0,
-                    resolution: 100,
-                },
-            };
-            let rc = unsafe { ioctl(raw, UI_ABS_SETUP, &setup as *const _ as *const c_void) };
-            if rc < 0 {
-                return Err(InputError::Unavailable(format!(
-                    "UI_ABS_SETUP: {}",
-                    std::io::Error::last_os_error()
-                )));
+        if mode == PointerMode::Absolute {
+            ioctl_set(raw, UI_SET_EVBIT, EV_ABS as u64)?;
+            ioctl_set(raw, UI_SET_ABSBIT, ABS_X as u64)?;
+            ioctl_set(raw, UI_SET_ABSBIT, ABS_Y as u64)?;
+            ioctl_set(raw, UI_SET_PROPBIT, INPUT_PROP_POINTER as u64)?;
+            let (w, h) = screen;
+            // resolution = units per mm. Pick so udev WIDTH/HEIGHT_MM ≈ panel size
+            // (≈340×190 mm for a 15" 1080p laptop), not the old resolution=100 toy pad.
+            let res_x = ((w - 1).max(1) as f64 / 340.0).round().max(1.0) as i32;
+            let res_y = ((h - 1).max(1) as f64 / 190.0).round().max(1.0) as i32;
+            for (code, max, res) in [
+                (ABS_X, (w - 1).max(1), res_x),
+                (ABS_Y, (h - 1).max(1), res_y),
+            ] {
+                let setup = UinputAbsSetup {
+                    code,
+                    _pad: 0,
+                    absinfo: InputAbsinfo {
+                        value: 0,
+                        minimum: 0,
+                        maximum: max,
+                        fuzz: 0,
+                        flat: 0,
+                        resolution: res,
+                    },
+                };
+                let rc = unsafe { ioctl(raw, UI_ABS_SETUP, &setup as *const _ as *const c_void) };
+                if rc < 0 {
+                    return Err(InputError::Unavailable(format!(
+                        "UI_ABS_SETUP: {}",
+                        std::io::Error::last_os_error()
+                    )));
+                }
             }
         }
 
@@ -212,21 +266,48 @@ impl LinuxPointer {
         ioctl_set(raw, UI_DEV_CREATE, 0)?;
         thread::sleep(Duration::from_millis(100));
 
+        eprintln!(
+            "gesture-input: pointer mode={mode:?} screen={}x{} (override with GESTURE_POINTER=rel|abs)",
+            screen.0, screen.1
+        );
+
         Ok(Self {
             fd,
             screen,
+            mode,
+            last_pos: None,
             mouse_held: false,
             scroll_accum: 0.0,
         })
     }
 
-    fn move_abs(&mut self, mut x: i32, mut y: i32) -> Result<(), InputError> {
+    fn move_to(&mut self, mut x: i32, mut y: i32) -> Result<(), InputError> {
         let (w, h) = self.screen;
         x = x.clamp(0, w - 1);
         y = y.clamp(0, h - 1);
-        write_event(&self.fd, EV_ABS, ABS_X, x)?;
-        write_event(&self.fd, EV_ABS, ABS_Y, y)?;
-        syn(&self.fd)
+        match self.mode {
+            PointerMode::Absolute => {
+                write_event(&self.fd, EV_ABS, ABS_X, x)?;
+                write_event(&self.fd, EV_ABS, ABS_Y, y)?;
+                syn(&self.fd)?;
+                self.last_pos = Some((x, y));
+                Ok(())
+            }
+            PointerMode::Relative => {
+                if let Some((lx, ly)) = self.last_pos {
+                    let dx = x - lx;
+                    let dy = y - ly;
+                    if dx != 0 || dy != 0 {
+                        write_event(&self.fd, EV_REL, REL_X, dx)?;
+                        write_event(&self.fd, EV_REL, REL_Y, dy)?;
+                        syn(&self.fd)?;
+                    }
+                }
+                // First sample: adopt target without a huge warp (same as Python ydotool path).
+                self.last_pos = Some((x, y));
+                Ok(())
+            }
+        }
     }
 
     fn button(&mut self, code: u16, down: bool) -> Result<(), InputError> {
@@ -264,20 +345,20 @@ impl PointerBackend for LinuxPointer {
         for a in actions {
             match a.type_ {
                 ActionType::Move => {
-                    self.move_abs(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
+                    self.move_to(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
                 }
                 ActionType::Click => {
-                    self.move_abs(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
+                    self.move_to(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
                     self.click(BTN_LEFT)?;
                 }
                 ActionType::DoubleClick => {
-                    self.move_abs(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
+                    self.move_to(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
                     self.click(BTN_LEFT)?;
                     thread::sleep(Duration::from_millis(40));
                     self.click(BTN_LEFT)?;
                 }
                 ActionType::MouseDown => {
-                    self.move_abs(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
+                    self.move_to(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
                     self.button(BTN_LEFT, true)?;
                     self.mouse_held = true;
                 }
@@ -286,11 +367,11 @@ impl PointerBackend for LinuxPointer {
                     self.mouse_held = false;
                 }
                 ActionType::RightClick => {
-                    self.move_abs(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
+                    self.move_to(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
                     self.click(BTN_RIGHT)?;
                 }
                 ActionType::MiddleClick => {
-                    self.move_abs(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
+                    self.move_to(a.x.unwrap_or(0), a.y.unwrap_or(0))?;
                     self.click(BTN_MIDDLE)?;
                 }
                 ActionType::Scroll => {

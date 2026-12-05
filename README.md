@@ -95,6 +95,8 @@ On this machine @416 `best.onnx`: CPU ~41 ms p50 (~24 FPS) vs CUDA ~12 ms p50 (~
 
 Needs `/dev/video*` and `/dev/uinput` access for the live session.
 
+On **GNOME Wayland**, absolute uinput mice are often ignored (device shows up as a joystick). The session auto-selects **relative** pointer deltas (`GESTURE_POINTER=rel`). Force absolute only on X11 with `GESTURE_POINTER=abs`.
+
 ### Backends
 
 | Backend | Env | Notes |
