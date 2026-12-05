@@ -351,9 +351,13 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 } else {
                     frames_since_log as f64 / elapsed
                 };
+                let labels: Vec<&str> = obs.iter().map(|h| h.label.as_str()).collect();
                 info!(
                     frames,
                     hands = obs.len(),
+                    ?labels,
+                    roles_left = assigned.left.is_some(),
+                    roles_right = assigned.right.is_some(),
                     armed = state.armed,
                     mouse = mouse.len(),
                     system = system.len(),

@@ -240,36 +240,47 @@ fn decode_yolo26_hands(
     hands
 }
 
-/// When the model has no handedness class, assign Left/Right by palm/wrist screen-x.
+/// Assign MediaPipe-style *raw* labels for an already selfie-flipped frame.
+///
+/// The live session always calls [`crate::apply_selfie_labels`] after detect
+/// (same as the MediaPipe worker). MediaPipe returns anatomical labels on the
+/// flipped image (user's right hand → model says Left); selfie swap then yields
+/// user-perspective Right = pointer.
+///
+/// Screen-x must match that raw convention: left-of-frame → Right, right-of-frame
+/// → Left, so after selfie swap left-of-view is Left and right-of-view is Right.
 fn assign_handedness(hands: &mut [HandObservation], src_w: u32) {
     match hands.len() {
         0 => {}
         1 => {
+            // Prefer pointer (user Right after selfie): treat as raw Left when
+            // the hand sits on the right half, else raw Right.
             let cx = palm_x(&hands[0]);
             hands[0].label = if cx < src_w as f64 * 0.5 {
-                HandLabel::Left
+                HandLabel::Right // left-of-frame → raw Right → selfie Left
             } else {
-                HandLabel::Right
+                HandLabel::Left // right-of-frame → raw Left → selfie Right (pointer)
             };
         }
         _ => {
-            // Sort by x so left-of-frame → Left, right-of-frame → Right.
+            // Sort by x: left-of-frame first.
             let mut order: Vec<usize> = (0..hands.len()).collect();
             order.sort_by(|&a, &b| {
                 palm_x(&hands[a])
                     .partial_cmp(&palm_x(&hands[b]))
                     .unwrap_or(std::cmp::Ordering::Equal)
             });
-            let left_i = order[0];
-            let right_i = order[order.len() - 1];
-            hands[left_i].label = HandLabel::Left;
-            hands[right_i].label = HandLabel::Right;
+            let left_of_frame = order[0];
+            let right_of_frame = order[order.len() - 1];
+            // Raw labels (pre-selfie): opposite of screen side.
+            hands[left_of_frame].label = HandLabel::Right;
+            hands[right_of_frame].label = HandLabel::Left;
             for (i, h) in hands.iter_mut().enumerate() {
-                if i != left_i && i != right_i {
+                if i != left_of_frame && i != right_of_frame {
                     h.label = if palm_x(h) < src_w as f64 * 0.5 {
-                        HandLabel::Left
-                    } else {
                         HandLabel::Right
+                    } else {
+                        HandLabel::Left
                     };
                 }
             }
@@ -349,25 +360,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_filters_and_labels_by_x() {
+    fn decode_filters_and_labels_by_x_raw_for_selfie_swap() {
         let lb = Letterbox::from_frame(640, 480, 640);
         // Two synthetic rows: left + right wrists in letterbox space.
         let cols = 6 + NUM_LANDMARKS * 3;
         let mut flat = vec![0.0_f32; 2 * cols];
-        // hand A (left side)
+        // hand A (left side of flipped frame) → raw Right (→ selfie Left)
         flat[4] = 0.9;
         flat[6] = 100.0; // kp0 x
         flat[7] = 200.0;
-        // hand B (right side)
+        // hand B (right side) → raw Left (→ selfie Right / pointer)
         let o = cols;
         flat[o + 4] = 0.8;
         flat[o + 6] = 500.0;
         flat[o + 7] = 200.0;
         let hands = decode_yolo26_hands(&flat, 2, cols, 0.25, lb);
         assert_eq!(hands.len(), 2);
-        assert_eq!(hands[0].label, HandLabel::Left);
-        assert_eq!(hands[1].label, HandLabel::Right);
+        assert_eq!(hands[0].label, HandLabel::Right);
+        assert_eq!(hands[1].label, HandLabel::Left);
         assert!(hands[0].landmarks_px[0][0] < hands[1].landmarks_px[0][0]);
+
+        // After session selfie swap, sides match user perspective.
+        let mut swapped = hands.clone();
+        crate::apply_selfie_labels(&mut swapped);
+        assert_eq!(swapped[0].label, HandLabel::Left);
+        assert_eq!(swapped[1].label, HandLabel::Right);
+    }
+
+    #[test]
+    fn single_hand_right_of_frame_becomes_pointer_after_selfie() {
+        let lb = Letterbox::from_frame(640, 480, 640);
+        let cols = 6 + NUM_LANDMARKS * 3;
+        let mut flat = vec![0.0_f32; cols];
+        flat[4] = 0.95;
+        flat[6] = 480.0;
+        flat[7] = 240.0;
+        let mut hands = decode_yolo26_hands(&flat, 1, cols, 0.25, lb);
+        assert_eq!(hands[0].label, HandLabel::Left); // raw
+        crate::apply_selfie_labels(&mut hands);
+        assert_eq!(hands[0].label, HandLabel::Right); // pointer
     }
 
     #[test]
