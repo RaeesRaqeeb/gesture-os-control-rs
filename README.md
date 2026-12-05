@@ -17,15 +17,18 @@ Headless Linux gesture control: webcam → hand landmarker → two-hand gestures
 ## Build
 
 ```bash
-# CPU ORT (default — what the laptop CPU benches use)
+# CPU ORT (default)
 cargo build --release -p gesture-os-daemon
 cargo test --workspace
 ```
 
-**NVIDIA GPU (Quadro T2000 / CUDA EP):**
+**NVIDIA GPU build (Quadro T2000 / CUDA EP, sm_75+):**
 
 ```bash
-# Needs CUDA toolkit ≥13.2 + cuDNN ≥9.23 on PATH (sm_75+).
+# One-time: CUDA 13 + cuDNN dylibs for ORT (avoids silent CPU fallback)
+./scripts/setup_ort_cuda_libs.sh
+
+# Release binary with ORT CUDA execution provider
 cargo build --release -p gesture-os-daemon --features ort-cuda
 ```
 
@@ -77,23 +80,32 @@ cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
 **Live on Quadro T2000 (CUDA):**
 
 ```bash
-./scripts/setup_ort_cuda_libs.sh   # once — installs CUDA 13 + cuDNN into .venv-ort-cuda
+./scripts/setup_ort_cuda_libs.sh   # once
 cargo build --release -p gesture-os-daemon --features ort-cuda
 ./scripts/run_session_cuda.sh --screen 1920x1080 --camera 0 --arm
 ```
 
-`run_session_cuda.sh` puts NVIDIA libs on `LD_LIBRARY_PATH` and preloads them.  
-Without that, `ort-cuda` **silently falls back to CPU** and `best.onnx` @416 is ~70 ms (~14 FPS) — slower than MediaPipe. With CUDA libs: ~12–15 ms detect (~60–80 FPS theoretical).
+`run_session_cuda.sh` puts NVIDIA libs on `LD_LIBRARY_PATH` and preloads them into the Rust ORT session.  
+Without that, `ort-cuda` **silently falls back to CPU** (~70 ms @416).
 
-**Offline speed (CPU vs GPU, no camera) — Quadro T2000:**
+**Offline bench (CPU vs GPU, no camera):**
 
 ```bash
-# First run downloads onnxruntime-gpu[cuda,cudnn] (~1 GB) via uv
-./scripts/bench_ort_detect.sh                                    # CPU + CUDA
+./scripts/bench_ort_detect.sh
+# or GPU-only:
 DEVICE=cuda GESTURE_MODEL=models/best.onnx ./scripts/bench_ort_gpu.sh
 ```
 
-On this machine @416 `best.onnx`: CPU ~41 ms p50 (~24 FPS) vs CUDA ~12 ms p50 (~84 FPS), inference only.
+### GPU results (Precision 5540 · Quadro T2000 · `models/best.onnx` @416)
+
+Measured 2026-12-05 (Asia/Karachi) with `./scripts/bench_ort_detect.sh` and live `./scripts/run_session_cuda.sh`.
+
+| Path | Providers | p50 | p90 | mean | Theoretical max FPS (infer only) |
+|------|-----------|-----|-----|------|----------------------------------|
+| CPU ORT | `CPUExecutionProvider` | 36.5 ms | 54.6 ms | 40.9 ms | ≈27.4 |
+| CUDA ORT | `CUDAExecutionProvider` (+ CPU fallback listed) | 11.6 ms | 13.6 ms | 11.8 ms | ≈86.5 |
+
+**Live session (CUDA, armed):** after first-frame CUDA warmup (~900 ms once), steady `ort_run_ms≈14–15` and end-to-end ~15–30 FPS (camera / grab limited, not ORT). Look for log lines `prefer_cuda=true` and `preloaded CUDA/cuDNN dylibs`.
 
 Needs `/dev/video*` and `/dev/uinput` access for the live session.
 
