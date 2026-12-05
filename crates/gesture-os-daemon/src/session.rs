@@ -331,7 +331,13 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             } else {
                 0.25
             });
-        let mut roles = RoleAssigner::new(role_min, 0.01, 3);
+        // Soft edge margin — left OK near frame edge was often rejected=1.
+        let edge = if matches!(backend, InferBackend::MediaPipe) {
+            0.02
+        } else {
+            0.005
+        };
+        let mut roles = RoleAssigner::new(role_min, edge, 3);
         let mut engine = TwoHandGestureEngine::new(screen, None);
         engine.update_config_dual(0.28, 2.5);
         if matches!(backend, InferBackend::Ort) {
@@ -491,6 +497,11 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     .or_else(|| frame_out.debug_state.get("left_fingers"))
                     .cloned()
                     .unwrap_or_else(|| "-".into());
+                let left_pinch = frame_out
+                    .debug_state
+                    .get("left_pinch_index")
+                    .cloned()
+                    .unwrap_or_else(|| "-".into());
                 info!(
                     frames,
                     hands = obs.len(),
@@ -505,6 +516,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     in_box = frame_out.in_box,
                     pinch_index = %pinch_i,
                     pinch_middle = %pinch_m,
+                    left_pinch = %left_pinch,
                     fingers = %fingers,
                     armed = state.armed,
                     mouse = mouse.len(),

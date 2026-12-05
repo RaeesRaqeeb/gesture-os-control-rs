@@ -486,7 +486,8 @@ impl TwoHandGestureEngine {
         let pi = feat.pinch_index;
         let pm = feat.pinch_middle;
 
-        if self.left_pose == "ok" && pi <= rel && middle && ring && pinky {
+        // Hold OK with looser release — YOLO tip spacing jitters above MediaPipe's.
+        if self.left_pose == "ok" && pi <= rel * 1.35 && middle && ring && pinky {
             return "ok".into();
         }
         if self.left_pose == "workspace" && pm <= rel && index {
@@ -498,7 +499,11 @@ impl TwoHandGestureEngine {
         if self.left_pose == "shaka" && thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        if self.left_pose == "volume_set" && feat.fingers.iter().all(|&f| f) {
+        // Don't stick on volume_set when tips look like an OK pinch.
+        if self.left_pose == "volume_set"
+            && feat.fingers.iter().all(|&f| f)
+            && pi > thr * self.config.pre_click_factor
+        {
             return "volume_set".into();
         }
         if self.left_pose == "fist" && !feat.fingers.iter().any(|&f| f) {
@@ -510,15 +515,20 @@ impl TwoHandGestureEngine {
         if thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        // OK = thumb+index pinch with other fingers up. YOLO may collapse the
-        // middle tip onto the pinch cluster — accept that when index is curled.
-        let ok_pinch = if self.yolo_pinch_quirk {
-            pi < thr * 1.25 || (pm < thr * 1.1 && !index && pi <= pm + 0.45)
-        } else {
-            pi < thr * 1.15
-        };
-        if ok_pinch && middle && ring && pinky {
-            return "ok".into();
+        // OK = other three fingers up + thumb≈index. YOLO often still reports
+        // index "open" during a real OK — trust pinch distance / curled thumb.
+        if middle && ring && pinky {
+            let ok_pinch = if self.yolo_pinch_quirk {
+                pi < 0.55
+                    || (pi < 0.70 && !index)
+                    || (pi < 0.60 && !thumb)
+                    || (pm < thr * 1.15 && !index && pi <= pm + 0.50)
+            } else {
+                pi < thr * 1.15
+            };
+            if ok_pinch {
+                return "ok".into();
+            }
         }
         if pm < thr && index && !ring && !pinky {
             return "workspace".into();
@@ -526,7 +536,7 @@ impl TwoHandGestureEngine {
         if index && middle && !ring && !pinky && pi > thr {
             return "peace".into();
         }
-        if feat.fingers.iter().all(|&f| f) && pi > thr {
+        if feat.fingers.iter().all(|&f| f) && pi > thr * self.config.pre_click_factor {
             return "volume_set".into();
         }
         "idle".into()
@@ -1051,6 +1061,11 @@ impl TwoHandGestureEngine {
     pub fn debug_classify_right(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
         self.classify_right(feat, lm)
     }
+
+    /// Test hook: run left-hand pose classifier on synthetic features.
+    pub fn debug_classify_left(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
+        self.classify_left(feat, lm)
+    }
 }
 
 #[cfg(test)]
@@ -1165,6 +1180,31 @@ mod tests {
         right[5] = [200.0, 200.0];
         right[8] = [200.0, 100.0];
         assert!(!indexes_form_x(&left, &right));
+    }
+
+    #[test]
+    fn yolo_quirk_ok_with_index_still_open() {
+        use crate::features::HandFeatures;
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.config.pinch_threshold = 0.40;
+        eng.set_yolo_pinch_quirk(true);
+        let lm = synth_hand(HandLabel::Left, true).landmarks_px;
+        // Live OK often keeps all five "open" while thumb≈index distance drops.
+        let okish = HandFeatures {
+            palm_scale: 90.0,
+            pinch_index: 0.48,
+            pinch_middle: 0.95,
+            index_reach: 1.0,
+            fingers: [true, true, true, true, true],
+        };
+        assert_eq!(eng.debug_classify_left(&okish, &lm), "ok");
+        // Fully open hand must still be volume_set, not OK.
+        let open = HandFeatures {
+            pinch_index: 0.90,
+            pinch_middle: 0.95,
+            ..okish
+        };
+        assert_eq!(eng.debug_classify_left(&open, &lm), "volume_set");
     }
 
     #[test]
