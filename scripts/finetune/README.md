@@ -2,7 +2,7 @@
 
 Improve tip accuracy by distilling **MediaPipe labels → YOLO** on a large gesture set (**4k+** frames when tip quality needs it). MediaPipe is a teacher only; it is not fine-tuned.
 
-Weights stay **local** (gitignored). After export, place ONNX files under `models/`.
+Shipped baselines and the 4k+ fine-tune live under `models/`. After a new export, replace `best.onnx` / `*_4k+_data.onnx` as needed.
 
 ## Layout (append-safe)
 
