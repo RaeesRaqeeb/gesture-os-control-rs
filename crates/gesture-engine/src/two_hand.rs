@@ -423,14 +423,17 @@ impl TwoHandGestureEngine {
         pm: f64,
         pr: f64,
     ) -> String {
-        // Index curled + any tip clustered on the thumb → left click (YOLO often
-        // reports the *middle* tip on that cluster during a real index pinch).
-        let index_pinch = pi < thr || (pm < thr && !index);
+        // Index curled + tip cluster on thumb → left click, but index tip must not
+        // be far away (rejects idle frames where only the middle tip collapses).
+        let index_pinch =
+            pi < thr || (pm < thr && !index && pi <= pm + 0.42);
         // True middle-pinch right-click: index stays extended, middle curls in.
         let right_click = pm < thr && index && !middle && pi > thr;
         let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
 
-        if self.right_pose == "pinch" && (pi <= rel || (pm <= rel && !index)) {
+        if self.right_pose == "pinch"
+            && (pi <= rel || (pm <= rel && !index && pi <= pm + 0.50))
+        {
             return "pinch".into();
         }
         if self.right_pose == "right_click" && right_click && pm <= rel {
@@ -507,8 +510,14 @@ impl TwoHandGestureEngine {
         if thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        // Slightly looser than right-hand pinch so YOLO OK signs still register.
-        if pi < thr * 1.15 && middle && ring && pinky {
+        // OK = thumb+index pinch with other fingers up. YOLO may collapse the
+        // middle tip onto the pinch cluster — accept that when index is curled.
+        let ok_pinch = if self.yolo_pinch_quirk {
+            pi < thr * 1.25 || (pm < thr * 1.1 && !index && pi <= pm + 0.45)
+        } else {
+            pi < thr * 1.15
+        };
+        if ok_pinch && middle && ring && pinky {
             return "ok".into();
         }
         if pm < thr && index && !ring && !pinky {
@@ -1174,6 +1183,14 @@ mod tests {
             fingers: [false, false, true, true, false], // index curled
         };
         assert_eq!(eng.debug_classify_right(&feat, &lm), "pinch");
+        // Idle-ish collapse with index tip still far → must NOT left-click.
+        let spurious = HandFeatures {
+            pinch_index: 0.86,
+            pinch_middle: 0.22,
+            fingers: [true, false, true, false, false],
+            ..feat
+        };
+        assert_ne!(eng.debug_classify_right(&spurious, &lm), "pinch");
         // True right-click: index extended, middle curled onto thumb.
         let right = HandFeatures {
             pinch_index: 0.85,

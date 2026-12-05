@@ -9,7 +9,7 @@ optional Python-worker fallback.
 | Item | Choice |
 |------|--------|
 | Source | [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection) hand-finetuned YOLO26**s**-pose |
-| Format | ONNX (NMS-free); default live export **imgsz=320** for CPU FPS |
+| Format | ONNX (NMS-free); default live **imgsz=416** (fingertips); set `GESTURE_YOLO_IMGSZ=320` for max FPS |
 | Input | `(1, 3, S, S)` NCHW RGB float32, 0..1 — S is **320** (default), 416, or 640 |
 | Output | `(1, 300, 69)` NMS-free: `xyxy, conf, class, 21×(x,y,vis)` MediaPipe order |
 | Runtime | ONNX Runtime via `ort` (`download-binaries`) |

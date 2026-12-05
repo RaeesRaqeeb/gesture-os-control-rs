@@ -40,8 +40,11 @@ Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferre
 ./scripts/download_yolo26_hand_pose.sh
 ```
 
-Default live model is **imgsz=320** (same hand-finetuned YOLO26s weights; smaller input ≈ much higher FPS on CPU).  
-Override: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 640 baseline.
+Default live model is **imgsz=416** (hand-finetuned YOLO26**s** weights — better fingertips than 320).  
+Speed: `export GESTURE_YOLO_IMGSZ=320`. Accuracy / full MediaPipe gestures: `export GESTURE_INFER=mediapipe`.  
+Override path: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 640 baseline.
+
+**What YOLO vs MediaPipe means:** YOLO26 here is a fast hand *detector + 21 keypoints* ONNX model for CPU. Cursor tracking only needs coarse palm position (feels fast). Clicks / OK / peace need precise fingertip spacing — MediaPipe is still more reliable for those; YOLO@320 often misplaces tips (e.g. middle tip on an index pinch).
 
 Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
 

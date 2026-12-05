@@ -178,19 +178,36 @@ fn resolve_onnx_model(root: &std::path::Path, explicit: Option<&PathBuf>) -> Pat
     if let Some(p) = explicit {
         return p.clone();
     }
-    // Prefer smaller imgsz exports for CPU FPS (same hand-finetuned weights).
-    for name in [
-        "models/yolo26_hand_pose_320.onnx",
-        "models/yolo26_hand_pose_416.onnx",
-        "models/yolo26_hand_pose_fp16.onnx",
-        "models/yolo26_hand_pose_fp32.onnx",
-    ] {
+    // GESTURE_YOLO_IMGSZ=320|416|640 — 320 is fastest (cursor), 416 better fingertips.
+    let prefer = std::env::var("GESTURE_YOLO_IMGSZ").unwrap_or_else(|_| "416".into());
+    let ordered: Vec<&str> = match prefer.trim() {
+        "320" => vec![
+            "models/yolo26_hand_pose_320.onnx",
+            "models/yolo26_hand_pose_416.onnx",
+            "models/yolo26_hand_pose_fp16.onnx",
+            "models/yolo26_hand_pose_fp32.onnx",
+        ],
+        "640" => vec![
+            "models/yolo26_hand_pose_fp16.onnx",
+            "models/yolo26_hand_pose_fp32.onnx",
+            "models/yolo26_hand_pose_416.onnx",
+            "models/yolo26_hand_pose_320.onnx",
+        ],
+        _ => vec![
+            // Default 416: better OK / finger tips than 320, still much faster than 640.
+            "models/yolo26_hand_pose_416.onnx",
+            "models/yolo26_hand_pose_320.onnx",
+            "models/yolo26_hand_pose_fp16.onnx",
+            "models/yolo26_hand_pose_fp32.onnx",
+        ],
+    };
+    for name in ordered {
         let p = root.join(name);
         if p.is_file() {
             return p;
         }
     }
-    root.join("models/yolo26_hand_pose_320.onnx")
+    root.join("models/yolo26_hand_pose_416.onnx")
 }
 
 fn parse_infer_backend(s: &str) -> InferBackend {
