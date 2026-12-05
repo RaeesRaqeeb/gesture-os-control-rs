@@ -1,6 +1,6 @@
-# Personal YOLO hand-pose fine-tune
+# YOLO hand-pose fine-tune
 
-Improve YOLO tip accuracy for a specific camera and hands by distilling **MediaPipe labels → YOLO**. MediaPipe is used only as a teacher; it is not fine-tuned.
+Improve tip accuracy by distilling **MediaPipe labels → YOLO** on a large gesture set (**4k+** frames when tip quality needs it). MediaPipe is a teacher only; it is not fine-tuned.
 
 Weights stay **local** (gitignored). After export, place ONNX files under `models/`.
 
@@ -15,7 +15,7 @@ models/checkpoints/
   yolo26_hand_pose.pt             # stock base (from download script)
   yolo26_hand_pose_personal.pt    # continued fine-tune checkpoint
 models/
-  yolo26_hand_pose_416_4k+_data.onnx   # example: personal @416 after ~4k+ frames
+  yolo26_hand_pose_416_4k+_data.onnx   # fine-tune @416 after 4k+ gestures
   yolo26_hand_pose_320_4k+_data.onnx   # same distill @320
   best.onnx                            # copy of the preferred 416 export
 ```
@@ -70,10 +70,9 @@ CONTINUE=0 ./scripts/finetune/pipeline.sh train   # restart from stock base
 1. Upload the zip as a Kaggle Dataset  
 2. GPU notebook → Add data  
 3. Run `scripts/finetune/kaggle_train_hand_pose.py`  
-4. Download exports, e.g. rename for clarity:
+4. Download exports and name them for the 4k+ fine-tune:
 
 ```bash
-# example naming after a large personal set
 cp ~/Downloads/yolo26_hand_pose_personal_416.onnx \
    models/yolo26_hand_pose_416_4k+_data.onnx
 cp models/yolo26_hand_pose_416_4k+_data.onnx models/best.onnx
