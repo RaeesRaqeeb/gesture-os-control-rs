@@ -43,11 +43,13 @@ Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferre
 
 Default live model is **imgsz=416** (hand-finetuned YOLO26**s** weights — better fingertips than 320).  
 Speed: `export GESTURE_YOLO_IMGSZ=320`. Full MediaPipe: `export GESTURE_INFER=mediapipe`.  
-**Hybrid (recommended try):** fast YOLO cursor + MediaPipe left/OK when needed:
+**Hybrid:** YOLO moves the cursor palm every frame; MediaPipe supplies all gesture
+landmarks (clicks / OK). MP runs every 2nd frame for pointer-only, every frame
+when the left hand is up (`GESTURE_HYBRID_MP_EVERY` to tune):
 ```bash
 GESTURE_INFER=hybrid cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
 ```
-Ticks show `infer_tag=hybrid_mp=0|1` (whether that frame ran MediaPipe).  
+Ticks show `infer_tag=hybrid_mp=0|1`. Only the **right** hand moves the cursor.
 Override path: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 640 baseline.
 
 **What YOLO vs MediaPipe means:** YOLO26 here is a fast hand *detector + 21 keypoints* ONNX model for CPU. Cursor tracking only needs coarse palm position (feels fast). Clicks / OK / peace need precise fingertip spacing — MediaPipe is still more reliable for those; hybrid keeps YOLO for the right hand and swaps in MediaPipe for the left.

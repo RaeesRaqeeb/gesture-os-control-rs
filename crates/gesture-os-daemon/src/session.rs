@@ -274,7 +274,7 @@ fn open_landmarker(
             info!(
                 model = %path.display(),
                 backend = "hybrid",
-                "using YOLO (every frame) + MediaPipe (left/OK on demand)"
+                "using YOLO palm (cursor) + MediaPipe landmarks (all gestures)"
             );
             Ok(Box::new(HybridLandmarker::new(ort, mp)))
         }
@@ -334,8 +334,8 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let mut roles = RoleAssigner::new(role_min, 0.01, 3);
         let mut engine = TwoHandGestureEngine::new(screen, None);
         engine.update_config_dual(0.28, 2.5);
-        if matches!(backend, InferBackend::Ort | InferBackend::Hybrid) {
-            // YOLO right-hand tips are noisier than MediaPipe; left in hybrid is MP.
+        if matches!(backend, InferBackend::Ort) {
+            // Pure YOLO: tips are noisier than MediaPipe.
             let pinch = std::env::var("GESTURE_PINCH_THRESHOLD")
                 .ok()
                 .and_then(|s| s.parse().ok())
@@ -348,8 +348,14 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 pinch_threshold = pinch,
                 role_min_score = role_min,
                 yolo_pinch_quirk = true,
-                backend = ?backend,
-                "YOLO/hybrid gesture thresholds loosened vs MediaPipe defaults"
+                "YOLO/ORT gesture thresholds loosened vs MediaPipe defaults"
+            );
+        } else if matches!(backend, InferBackend::Hybrid) {
+            // Hybrid: MediaPipe owns all gesture landmarks; YOLO only moves the palm.
+            engine.config.frame_edge_margin = 0.002;
+            info!(
+                role_min_score = role_min,
+                "hybrid: MediaPipe landmarks for ops, YOLO palm for cursor"
             );
         }
 
