@@ -375,6 +375,7 @@ version = "0.1.0"
 dependencies = [
  "gesture-engine",
  "serde",
+ "serde_json",
  "thiserror",
  "tracing",
 ]
