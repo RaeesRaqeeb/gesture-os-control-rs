@@ -29,7 +29,8 @@ without it: `cargo build -p gesture-os-daemon --no-default-features --features c
 ## Run — Linux desktop (real camera + uinput)
 
 **Default landmarker:** in-process **YOLO26 hand-pose** ONNX via `ort` (21 MediaPipe-order keypoints).  
-**Fallback:** MediaPipe Tasks `.task` via `scripts/mp_landmarker_worker.py` (`GESTURE_INFER=mediapipe`).
+**Fallback / hybrid:** MediaPipe Tasks `.task` via `scripts/mp_landmarker_worker.py`  
+(`GESTURE_INFER=mediapipe` or `GESTURE_INFER=hybrid` = YOLO every frame + MP for left/OK).
 
 Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferred.
 
@@ -41,10 +42,15 @@ Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferre
 ```
 
 Default live model is **imgsz=416** (hand-finetuned YOLO26**s** weights — better fingertips than 320).  
-Speed: `export GESTURE_YOLO_IMGSZ=320`. Accuracy / full MediaPipe gestures: `export GESTURE_INFER=mediapipe`.  
+Speed: `export GESTURE_YOLO_IMGSZ=320`. Full MediaPipe: `export GESTURE_INFER=mediapipe`.  
+**Hybrid (recommended try):** fast YOLO cursor + MediaPipe left/OK when needed:
+```bash
+GESTURE_INFER=hybrid cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
+```
+Ticks show `infer_tag=hybrid_mp=0|1` (whether that frame ran MediaPipe).  
 Override path: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 640 baseline.
 
-**What YOLO vs MediaPipe means:** YOLO26 here is a fast hand *detector + 21 keypoints* ONNX model for CPU. Cursor tracking only needs coarse palm position (feels fast). Clicks / OK / peace need precise fingertip spacing — MediaPipe is still more reliable for those; YOLO@320 often misplaces tips (e.g. middle tip on an index pinch).
+**What YOLO vs MediaPipe means:** YOLO26 here is a fast hand *detector + 21 keypoints* ONNX model for CPU. Cursor tracking only needs coarse palm position (feels fast). Clicks / OK / peace need precise fingertip spacing — MediaPipe is still more reliable for those; hybrid keeps YOLO for the right hand and swaps in MediaPipe for the left.
 
 Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
 
@@ -96,8 +102,9 @@ cargo run -p gesture-os-daemon -- --mock-voice --auto-wake --dry-run
 
 | Backend | Env | Asset |
 |---------|-----|--------|
-| YOLO26 + ort (default) | `GESTURE_INFER=ort` | `models/yolo26_hand_pose_320.onnx` (fallback: 416 / fp16-640) |
+| YOLO26 + ort (default) | `GESTURE_INFER=ort` | `models/yolo26_hand_pose_416.onnx` (or 320 / fp16-640) |
 | MediaPipe Tasks worker | `GESTURE_INFER=mediapipe` | `models/hand_landmarker.task` + mediapipe Python |
+| Hybrid YOLO+MP | `GESTURE_INFER=hybrid` | YOLO 320 (cursor) + MP on demand (left/OK) |
 
 See [`models/README.md`](models/README.md).
 

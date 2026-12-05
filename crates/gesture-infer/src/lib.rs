@@ -5,16 +5,20 @@
 //! Optional fallback: MediaPipe Tasks Python worker (`MpProcessLandmarker`).
 //! Cloud CI uses [`MockLandmarker`] / `--dry-run` (no camera or model blob).
 //!
-//! Select backend with `GESTURE_INFER=ort|mediapipe` (default `ort` when the
-//! model file is present).
+//! Select backend with `GESTURE_INFER=ort|mediapipe|hybrid` (default `ort` when
+//! the model file is present). Hybrid = YOLO every frame + MediaPipe on demand.
 
 use gesture_engine::{HandLabel, HandObservation};
 use thiserror::Error;
 
 mod capture;
+#[cfg(feature = "ort")]
+mod hybrid;
 mod mp_process;
 
 pub use capture::{CameraCapture, CaptureError, OwnedRgbFrame, V4lCamera};
+#[cfg(feature = "ort")]
+pub use hybrid::HybridLandmarker;
 pub use mp_process::MpProcessLandmarker;
 
 #[derive(Debug, Error)]
@@ -34,6 +38,11 @@ pub struct RgbFrame<'a> {
 
 pub trait HandLandmarker: Send {
     fn detect(&mut self, frame: &RgbFrame<'_>) -> Result<Vec<HandObservation>, InferError>;
+
+    /// Optional per-frame tag for live logs (e.g. hybrid `mp=1`).
+    fn debug_tag(&self) -> String {
+        String::new()
+    }
 }
 
 /// Deterministic stub for tests / headless CI.
@@ -94,10 +103,12 @@ pub fn parse_hand_label(s: &str) -> Option<HandLabel> {
 pub enum InferBackend {
     Ort,
     MediaPipe,
+    /// YOLO every frame (cursor) + MediaPipe when left hand / probe needs accuracy.
+    Hybrid,
 }
 
 impl InferBackend {
-    /// Parse `GESTURE_INFER` (`ort` | `mediapipe`). Default: `ort`.
+    /// Parse `GESTURE_INFER` (`ort` | `mediapipe` | `hybrid`). Default: `ort`.
     pub fn from_env() -> Self {
         match std::env::var("GESTURE_INFER")
             .unwrap_or_default()
@@ -105,6 +116,7 @@ impl InferBackend {
             .as_str()
         {
             "mediapipe" | "mp" | "python" => Self::MediaPipe,
+            "hybrid" | "both" | "yolo+mp" | "yolo_mp" => Self::Hybrid,
             _ => Self::Ort,
         }
     }

@@ -20,8 +20,8 @@ use gesture_engine::{
     TwoHandGestureEngine, VoiceCommand,
 };
 use gesture_infer::{
-    apply_selfie_labels, CameraCapture, HandLandmarker, InferBackend, MpProcessLandmarker,
-    OrtHandLandmarker, V4lCamera,
+    apply_selfie_labels, CameraCapture, HandLandmarker, HybridLandmarker, InferBackend,
+    MpProcessLandmarker, OrtHandLandmarker, V4lCamera,
 };
 use gesture_input::{MockInput, PointerBackend, SystemBackend};
 use tracing::{info, warn};
@@ -57,7 +57,7 @@ struct Args {
     #[arg(long, env = "GESTURE_MODEL")]
     model: Option<PathBuf>,
 
-    /// Landmarker backend: `ort` (YOLO26 in-process, default) or `mediapipe` (Python worker).
+    /// Landmarker: `ort` (YOLO, default), `mediapipe`, or `hybrid` (YOLO cursor + MP left/OK).
     #[arg(long, env = "GESTURE_INFER", default_value = "ort")]
     infer: String,
 
@@ -174,12 +174,21 @@ fn install_stop_flag() -> Arc<AtomicBool> {
     stop
 }
 
-fn resolve_onnx_model(root: &std::path::Path, explicit: Option<&PathBuf>) -> PathBuf {
+fn resolve_onnx_model(
+    root: &std::path::Path,
+    explicit: Option<&PathBuf>,
+    backend: InferBackend,
+) -> PathBuf {
     if let Some(p) = explicit {
         return p.clone();
     }
-    // GESTURE_YOLO_IMGSZ=320|416|640 — 320 is fastest (cursor), 416 better fingertips.
-    let prefer = std::env::var("GESTURE_YOLO_IMGSZ").unwrap_or_else(|_| "416".into());
+    // GESTURE_YOLO_IMGSZ=320|416|640 — hybrid defaults to 320 (MP covers left tips).
+    let default_sz = if matches!(backend, InferBackend::Hybrid) {
+        "320"
+    } else {
+        "416"
+    };
+    let prefer = std::env::var("GESTURE_YOLO_IMGSZ").unwrap_or_else(|_| default_sz.into());
     let ordered: Vec<&str> = match prefer.trim() {
         "320" => vec![
             "models/yolo26_hand_pose_320.onnx",
@@ -194,7 +203,7 @@ fn resolve_onnx_model(root: &std::path::Path, explicit: Option<&PathBuf>) -> Pat
             "models/yolo26_hand_pose_320.onnx",
         ],
         _ => vec![
-            // Default 416: better OK / finger tips than 320, still much faster than 640.
+            // Default 416 for pure ORT: better fingertips than 320.
             "models/yolo26_hand_pose_416.onnx",
             "models/yolo26_hand_pose_320.onnx",
             "models/yolo26_hand_pose_fp16.onnx",
@@ -213,19 +222,19 @@ fn resolve_onnx_model(root: &std::path::Path, explicit: Option<&PathBuf>) -> Pat
 fn parse_infer_backend(s: &str) -> InferBackend {
     match s.to_ascii_lowercase().as_str() {
         "mediapipe" | "mp" | "python" => InferBackend::MediaPipe,
+        "hybrid" | "both" | "yolo+mp" | "yolo_mp" => InferBackend::Hybrid,
         _ => InferBackend::Ort,
     }
 }
 
-fn open_mediapipe(root: &std::path::Path) -> Result<Box<dyn HandLandmarker>> {
-    let mp = MpProcessLandmarker::spawn_auto(root).with_context(|| {
+fn open_mediapipe(root: &std::path::Path) -> Result<MpProcessLandmarker> {
+    MpProcessLandmarker::spawn_auto(root).with_context(|| {
         format!(
             "MediaPipe landmarker worker failed (need mediapipe Python + {}). \
              Set GESTURE_MP_PYTHON to a venv with mediapipe, or use GESTURE_INFER=ort.",
             root.join("models/hand_landmarker.task").display()
         )
-    })?;
-    Ok(Box::new(mp))
+    })
 }
 
 fn open_landmarker(
@@ -235,7 +244,7 @@ fn open_landmarker(
 ) -> Result<Box<dyn HandLandmarker>> {
     match prefer {
         InferBackend::Ort => {
-            let path = resolve_onnx_model(root, onnx_model);
+            let path = resolve_onnx_model(root, onnx_model, prefer);
             match OrtHandLandmarker::load(&path) {
                 Ok(m) => {
                     info!(model = %path.display(), backend = "ort", "using YOLO26 ONNX Runtime landmarker");
@@ -245,13 +254,29 @@ fn open_landmarker(
                     warn!(
                         "ORT/YOLO landmarker unavailable ({e}); falling back to MediaPipe Tasks worker"
                     );
-                    open_mediapipe(root)
+                    Ok(Box::new(open_mediapipe(root)?))
                 }
             }
         }
         InferBackend::MediaPipe => {
             info!(backend = "mediapipe", "using MediaPipe Tasks Python worker");
-            open_mediapipe(root)
+            Ok(Box::new(open_mediapipe(root)?))
+        }
+        InferBackend::Hybrid => {
+            let path = resolve_onnx_model(root, onnx_model, prefer);
+            let ort = OrtHandLandmarker::load(&path).with_context(|| {
+                format!(
+                    "hybrid needs YOLO ONNX at {} (or set GESTURE_MODEL)",
+                    path.display()
+                )
+            })?;
+            let mp = open_mediapipe(root)?;
+            info!(
+                model = %path.display(),
+                backend = "hybrid",
+                "using YOLO (every frame) + MediaPipe (left/OK on demand)"
+            );
+            Ok(Box::new(HybridLandmarker::new(ort, mp)))
         }
     }
 }
@@ -301,32 +326,30 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let role_min = std::env::var("GESTURE_ROLE_MIN_SCORE")
             .ok()
             .and_then(|s| s.parse().ok())
-            .unwrap_or(if matches!(backend, InferBackend::Ort) {
-                0.25
-            } else {
+            .unwrap_or(if matches!(backend, InferBackend::MediaPipe) {
                 0.5
+            } else {
+                0.25
             });
         let mut roles = RoleAssigner::new(role_min, 0.01, 3);
         let mut engine = TwoHandGestureEngine::new(screen, None);
         engine.update_config_dual(0.28, 2.5);
-        if matches!(backend, InferBackend::Ort) {
-            // YOLO fingertip spacing rarely reaches MediaPipe's tight 0.26 pinch.
+        if matches!(backend, InferBackend::Ort | InferBackend::Hybrid) {
+            // YOLO right-hand tips are noisier than MediaPipe; left in hybrid is MP.
             let pinch = std::env::var("GESTURE_PINCH_THRESHOLD")
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0.40);
             engine.config.pinch_threshold = pinch;
-            // Slightly easier "finger open" so OK (middle/ring/pinky up) can fire.
             engine.set_finger_hysteresis(1.12, 1.00, 1.00, 0.88);
-            // Dual ROI treats any landmark near the frame edge as cut-off → no clicks.
             engine.config.frame_edge_margin = 0.002;
-            // YOLO middle tip often sits on the index-pinch cluster → false right-clicks.
             engine.set_yolo_pinch_quirk(true);
             info!(
                 pinch_threshold = pinch,
                 role_min_score = role_min,
                 yolo_pinch_quirk = true,
-                "YOLO/ORT gesture thresholds loosened vs MediaPipe defaults"
+                backend = ?backend,
+                "YOLO/hybrid gesture thresholds loosened vs MediaPipe defaults"
             );
         }
 
@@ -389,6 +412,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     continue;
                 }
             };
+            let infer_tag = landmarker.debug_tag();
             apply_selfie_labels(&mut obs);
             let detect_ms = t_detect.elapsed().as_secs_f64() * 1000.0;
 
@@ -469,6 +493,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     roles_left = assigned.left.is_some(),
                     roles_right = assigned.right.is_some(),
                     rejected,
+                    infer_tag = %infer_tag,
                     left_pose = %left_pose,
                     right_pose = %right_pose,
                     in_box = frame_out.in_box,
