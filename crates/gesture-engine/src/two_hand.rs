@@ -146,6 +146,9 @@ pub struct TwoHandGestureEngine {
     close_x_t0: Option<f64>,
     forced_right_pose: Option<String>,
     forced_left_pose: Option<String>,
+    /// YOLO@320 often puts the middle tip on the thumb/index pinch cluster, so
+    /// `pinch_middle` looks smaller than `pinch_index` during a real left-click.
+    yolo_pinch_quirk: bool,
 }
 
 impl TwoHandGestureEngine {
@@ -183,8 +186,14 @@ impl TwoHandGestureEngine {
             close_x_t0: None,
             forced_right_pose: None,
             forced_left_pose: None,
+            yolo_pinch_quirk: false,
             config,
         }
+    }
+
+    /// Enable YOLO landmark disambiguation for pinch vs right-click.
+    pub fn set_yolo_pinch_quirk(&mut self, enabled: bool) {
+        self.yolo_pinch_quirk = enabled;
     }
 
     pub fn update_config_dual(&mut self, roi_margin: f64, hold_time: f64) {
@@ -348,6 +357,10 @@ impl TwoHandGestureEngine {
         let pm = feat.pinch_middle;
         let pr = normalized_distance(lm, 4, RING_TIP, feat.palm_scale);
 
+        if self.yolo_pinch_quirk {
+            return self.classify_right_yolo(feat, index, middle, ring, pinky, thr, rel, pi, pm, pr);
+        }
+
         if self.right_pose == "pinch" && pi <= rel {
             return "pinch".into();
         }
@@ -370,18 +383,6 @@ impl TwoHandGestureEngine {
         if !feat.fingers.iter().any(|&f| f) {
             return "fist".into();
         }
-        // YOLO often reports middle tip nearer than index during an index pinch.
-        // Prefer left-click (index) unless middle/ring is clearly closer.
-        const PINCH_MARGIN: f64 = 0.08;
-        if pi < thr && pi <= pm + PINCH_MARGIN && pi <= pr + PINCH_MARGIN {
-            return "pinch".into();
-        }
-        if pm < thr && pm + PINCH_MARGIN < pi && pm <= pr {
-            return "right_click".into();
-        }
-        if pr < thr && pr + PINCH_MARGIN < pi && pr < pm {
-            return "middle_click".into();
-        }
         let pinches = [("pinch", pi), ("right_click", pm), ("middle_click", pr)];
         let (name, dist) = pinches
             .iter()
@@ -389,6 +390,76 @@ impl TwoHandGestureEngine {
             .unwrap();
         if *dist < thr {
             return (*name).into();
+        }
+        if index && middle && !ring && !pinky {
+            return "scroll".into();
+        }
+        if feat.fingers.iter().all(|&f| f)
+            && pi > thr * self.config.pre_click_factor
+            && pm > thr * self.config.pre_click_factor
+        {
+            return "open".into();
+        }
+        if index && !middle && !ring && !pinky && pi > thr * self.config.pre_click_factor {
+            return "open".into();
+        }
+        "idle".into()
+    }
+
+    /// YOLO@320: middle tip often collapses onto the thumb/index pinch, so
+    /// `pinch_middle < pinch_index` even for a real thumb+index left-click.
+    /// Treat curled-index + close middle tip as left-click; require index *open*
+    /// for a true right-click.
+    fn classify_right_yolo(
+        &self,
+        feat: &HandFeatures,
+        index: bool,
+        middle: bool,
+        ring: bool,
+        pinky: bool,
+        thr: f64,
+        rel: f64,
+        pi: f64,
+        pm: f64,
+        pr: f64,
+    ) -> String {
+        // Index curled + any tip clustered on the thumb → left click (YOLO often
+        // reports the *middle* tip on that cluster during a real index pinch).
+        let index_pinch = pi < thr || (pm < thr && !index);
+        // True middle-pinch right-click: index stays extended, middle curls in.
+        let right_click = pm < thr && index && !middle && pi > thr;
+        let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
+
+        if self.right_pose == "pinch" && (pi <= rel || (pm <= rel && !index)) {
+            return "pinch".into();
+        }
+        if self.right_pose == "right_click" && right_click && pm <= rel {
+            return "right_click".into();
+        }
+        if self.right_pose == "middle_click" && middle_click && pr <= rel {
+            return "middle_click".into();
+        }
+        if matches!(
+            self.right_pose.as_str(),
+            "scroll" | "scroll_up" | "scroll_down"
+        ) && index
+            && middle
+            && !ring
+            && !pinky
+        {
+            return "scroll".into();
+        }
+        if !feat.fingers.iter().any(|&f| f) {
+            return "fist".into();
+        }
+        if index_pinch {
+            return "pinch".into();
+        }
+        if right_click {
+            return "right_click".into();
+        }
+        if middle_click {
+            return "middle_click".into();
         }
         if index && middle && !ring && !pinky {
             return "scroll".into();
@@ -966,6 +1037,11 @@ impl TwoHandGestureEngine {
     pub fn debug_force_left_pose(&mut self, pose: Option<&str>) {
         self.forced_left_pose = pose.map(|s| s.to_string());
     }
+
+    /// Test hook: run right-hand pose classifier on synthetic features.
+    pub fn debug_classify_right(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
+        self.classify_right(feat, lm)
+    }
 }
 
 #[cfg(test)]
@@ -1080,6 +1156,32 @@ mod tests {
         right[5] = [200.0, 200.0];
         right[8] = [200.0, 100.0];
         assert!(!indexes_form_x(&left, &right));
+    }
+
+    #[test]
+    fn yolo_quirk_maps_collapsed_middle_tip_to_left_click() {
+        use crate::features::HandFeatures;
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.config.pinch_threshold = 0.40;
+        eng.set_yolo_pinch_quirk(true);
+        let lm = synth_hand(HandLabel::Right, true).landmarks_px;
+        // Numbers from the user's live tick while intending thumb+index.
+        let feat = HandFeatures {
+            palm_scale: 80.0,
+            pinch_index: 0.723,
+            pinch_middle: 0.355,
+            index_reach: 1.0,
+            fingers: [false, false, true, true, false], // index curled
+        };
+        assert_eq!(eng.debug_classify_right(&feat, &lm), "pinch");
+        // True right-click: index extended, middle curled onto thumb.
+        let right = HandFeatures {
+            pinch_index: 0.85,
+            pinch_middle: 0.30,
+            fingers: [true, true, false, false, false],
+            ..feat
+        };
+        assert_eq!(eng.debug_classify_right(&right, &lm), "right_click");
     }
 
     #[test]

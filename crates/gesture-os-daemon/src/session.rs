@@ -303,9 +303,12 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             engine.set_finger_hysteresis(1.12, 1.00, 1.00, 0.88);
             // Dual ROI treats any landmark near the frame edge as cut-off → no clicks.
             engine.config.frame_edge_margin = 0.002;
+            // YOLO middle tip often sits on the index-pinch cluster → false right-clicks.
+            engine.set_yolo_pinch_quirk(true);
             info!(
                 pinch_threshold = pinch,
                 role_min_score = role_min,
+                yolo_pinch_quirk = true,
                 "YOLO/ORT gesture thresholds loosened vs MediaPipe defaults"
             );
         }
