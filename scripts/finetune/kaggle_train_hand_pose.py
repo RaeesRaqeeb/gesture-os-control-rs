@@ -34,17 +34,26 @@ subprocess.check_call(
 # %%
 from pathlib import Path
 import shutil
+import torch
 from ultralytics import YOLO
 
 EPOCHS = 80
 IMGSZ = 416
-BATCH = 48  # T4 15GiB: try 48; if CUDA OOM drop to 32 then 24
-DEVICE = 0  # single GPU; T4 x1 is enough (x2 unused unless device=[0,1])
+# BATCH is TOTAL across GPUs (Ultralytics splits it). 2×T4 ≈ 48–64 per card.
+BATCH = 96  # OOM → 80 → 64 → 48
 EXPORT_SIZES = (320, 416)
 PROJECT = Path("/kaggle/working/runs/pose")
 NAME = "personal_hand_pose"
 INPUT_ROOT = Path("/kaggle/input")
-WORKERS = 4
+WORKERS = 8
+
+n_gpu = torch.cuda.device_count()
+print(f"CUDA devices: {n_gpu}")
+for i in range(n_gpu):
+    print(f"  [{i}] {torch.cuda.get_device_name(i)}")
+# Use EVERY visible GPU (T4 x2 → [0, 1])
+DEVICE = list(range(n_gpu)) if n_gpu > 1 else (0 if n_gpu == 1 else "cpu")
+print("training device:", DEVICE, "batch(total):", BATCH)
 
 
 def list_inputs() -> None:
@@ -150,6 +159,8 @@ print("wrote", yaml_path)
 print(yaml_path.read_text())
 
 # %%
+# Multi-GPU: Ultralytics DDP. In a Kaggle *notebook*, DDP can be flaky —
+# if train() hangs/errors on device=[0,1], run the FALLBACK cell below instead.
 model = YOLO(str(ckpt))
 results = model.train(
     data=str(yaml_path),
@@ -164,7 +175,7 @@ results = model.train(
     pretrained=True,
     fliplr=0.0,  # selfie frames — do not LR-flip
     workers=WORKERS,
-    cache=True,  # cache images in RAM (you have ~30GiB; dataset is small)
+    cache="ram",  # pin dataset in RAM for faster epochs
     amp=True,
 )
 
@@ -189,3 +200,21 @@ print("wrote", pt_dst, f"{pt_dst.stat().st_size / 1e6:.1f} MB")
 print("\nDownload from /kaggle/working:")
 for p in sorted(out_dir.glob("yolo26_hand_pose_personal*")):
     print(" ", p.name)
+
+# %% [markdown]
+# ### Fallback if notebook DDP fails (both GPUs via torchrun)
+# Interrupt, then run this in a **new code cell** (after the setup/yaml cells succeeded):
+# ```python
+# %%writefile /kaggle/working/train_ddp.py
+# from pathlib import Path
+# from ultralytics import YOLO
+# YOLO("/kaggle/input/.../yolo26_hand_pose_personal.pt").train(
+#     data="/kaggle/working/hand_keypoints.yaml",
+#     epochs=80, imgsz=416, batch=96, device=[0, 1],
+#     project="/kaggle/working/runs/pose", name="personal_hand_pose",
+#     exist_ok=True, patience=20, fliplr=0.0, workers=8, cache="ram", amp=True,
+# )
+# ```
+# ```bash
+# !torchrun --nproc_per_node=2 /kaggle/working/train_ddp.py
+# ```
