@@ -118,8 +118,19 @@ def mp_detect(landmarker, bgr, ts_ms: int):
 
 
 def open_mp(model_task: Path):
-    from mediapipe.tasks.python import vision
-    from mediapipe.tasks.python.core import base_options
+    try:
+        from mediapipe.tasks.python import vision
+        from mediapipe.tasks.python.core import base_options
+    except ModuleNotFoundError as e:
+        raise SystemExit(
+            "mediapipe not installed in this Python.\n"
+            "  .venv-yolo/bin/python -m pip install mediapipe opencv-python-headless\n"
+            "Or YOLO-only: add --no-mp\n"
+            f"Original error: {e}"
+        ) from e
+
+    if not model_task.is_file():
+        raise SystemExit(f"MediaPipe task model missing: {model_task}")
 
     opts = vision.HandLandmarkerOptions(
         base_options=base_options.BaseOptions(model_asset_path=str(model_task)),

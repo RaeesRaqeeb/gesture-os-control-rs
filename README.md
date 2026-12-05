@@ -56,6 +56,8 @@ Override path: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 
 
 **Personal fine-tune (recommended when hybrid isn’t enough):** MediaPipe→YOLO distill on your webcam — see [`scripts/finetune/README.md`](scripts/finetune/README.md).
 
+**Release notes (YOLO26/ORT phases, latency tables, Kaggle train results):** [`docs/CHANGELOG-yolo26-ort.md`](docs/CHANGELOG-yolo26-ort.md).
+
 Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
 
 **Note:** Ultralytics’ `yolo26n-pose` + `hand-keypoints.yaml` snippet is a *training* recipe. There is no ready public **n**-hand ONNX; stock nano-pose is body keypoints, not hands.

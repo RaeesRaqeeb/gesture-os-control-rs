@@ -489,9 +489,7 @@ impl TwoHandGestureEngine {
     fn classify_left(&self, feat: &HandFeatures, _lm: &LandmarksPx) -> String {
         let [thumb, index, middle, ring, pinky] = feat.fingers;
         let thr = self.config.pinch_threshold;
-        let rel = thr * self.config.release_factor;
         let pi = feat.pinch_index;
-        let _pm = feat.pinch_middle;
 
         // Hold OK only while thumb≈index stay near-touching. Loose 0.78 hold
         // kept OK alive through half-open tips and stole app_switch.
