@@ -18,3 +18,4 @@ os-control.log
 models/checkpoints/
 data/personal_hands/
 runs/
+__pycache__/
