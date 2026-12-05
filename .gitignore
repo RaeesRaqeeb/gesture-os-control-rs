@@ -11,3 +11,5 @@ models/vosk-*/
 os-control.log
 *.pid
 .DS_Store
+
+!models/YOLO26_LICENSE.txt

@@ -1,7 +1,8 @@
 //! Headless gesture session — Python `headless_session.py` parity.
 //!
-//! Live path (Linux desktop): V4L2 camera → MediaPipe Tasks landmarker →
-//! gesture-engine → `/dev/uinput`. Use `--dry-run` for synthetic CI smoke.
+//! Live path (Linux desktop): V4L2 camera → YOLO26/ORT landmarker (default) or
+//! MediaPipe Tasks worker → gesture-engine → `/dev/uinput`. Use `--dry-run` for
+//! synthetic CI smoke.
 //!
 //! Voice wake/sleep stays with `gesture-os-daemon` and is **deferred** (mock /
 //! `--arm` only) until Vosk/mic lands — this binary does not open a microphone.
@@ -19,8 +20,8 @@ use gesture_engine::{
     TwoHandGestureEngine, VoiceCommand,
 };
 use gesture_infer::{
-    apply_selfie_labels, CameraCapture, HandLandmarker, MpProcessLandmarker, OrtHandLandmarker,
-    V4lCamera,
+    apply_selfie_labels, CameraCapture, HandLandmarker, InferBackend, MpProcessLandmarker,
+    OrtHandLandmarker, V4lCamera,
 };
 use gesture_input::{MockInput, PointerBackend, SystemBackend};
 use tracing::{info, warn};
@@ -52,11 +53,15 @@ struct Args {
     #[arg(long, default_value_t = 0, env = "GESTURE_CAMERA")]
     camera: u32,
 
-    /// Optional ONNX model path (`--features ort`). When unset, uses MediaPipe Tasks worker.
+    /// ONNX model path for `GESTURE_INFER=ort` (default: `models/yolo26_hand_pose_fp16.onnx`).
     #[arg(long, env = "GESTURE_MODEL")]
     model: Option<PathBuf>,
 
-    /// Repo root for locating `scripts/mp_landmarker_worker.py` + `models/`.
+    /// Landmarker backend: `ort` (YOLO26 in-process, default) or `mediapipe` (Python worker).
+    #[arg(long, env = "GESTURE_INFER", default_value = "ort")]
+    infer: String,
+
+    /// Repo root for locating `scripts/` + `models/`.
     #[arg(long, env = "GESTURE_ROOT")]
     root: Option<PathBuf>,
 }
@@ -169,30 +174,65 @@ fn install_stop_flag() -> Arc<AtomicBool> {
     stop
 }
 
+fn resolve_onnx_model(root: &std::path::Path, explicit: Option<&PathBuf>) -> PathBuf {
+    if let Some(p) = explicit {
+        return p.clone();
+    }
+    let preferred = root.join("models/yolo26_hand_pose_fp16.onnx");
+    if preferred.is_file() {
+        return preferred;
+    }
+    let fp32 = root.join("models/yolo26_hand_pose_fp32.onnx");
+    if fp32.is_file() {
+        return fp32;
+    }
+    preferred
+}
+
+fn parse_infer_backend(s: &str) -> InferBackend {
+    match s.to_ascii_lowercase().as_str() {
+        "mediapipe" | "mp" | "python" => InferBackend::MediaPipe,
+        _ => InferBackend::Ort,
+    }
+}
+
+fn open_mediapipe(root: &std::path::Path) -> Result<Box<dyn HandLandmarker>> {
+    let mp = MpProcessLandmarker::spawn_auto(root).with_context(|| {
+        format!(
+            "MediaPipe landmarker worker failed (need mediapipe Python + {}). \
+             Set GESTURE_MP_PYTHON to a venv with mediapipe, or use GESTURE_INFER=ort.",
+            root.join("models/hand_landmarker.task").display()
+        )
+    })?;
+    Ok(Box::new(mp))
+}
+
 fn open_landmarker(
     root: &std::path::Path,
     onnx_model: Option<&PathBuf>,
+    prefer: InferBackend,
 ) -> Result<Box<dyn HandLandmarker>> {
-    if let Some(path) = onnx_model {
-        match OrtHandLandmarker::load(path) {
-            Ok(m) => {
-                info!(model = %path.display(), "using ONNX Runtime landmarker");
-                return Ok(Box::new(m));
-            }
-            Err(e) => {
-                warn!("ONNX landmarker unavailable ({e}); falling back to MediaPipe Tasks worker");
+    match prefer {
+        InferBackend::Ort => {
+            let path = resolve_onnx_model(root, onnx_model);
+            match OrtHandLandmarker::load(&path) {
+                Ok(m) => {
+                    info!(model = %path.display(), backend = "ort", "using YOLO26 ONNX Runtime landmarker");
+                    Ok(Box::new(m))
+                }
+                Err(e) => {
+                    warn!(
+                        "ORT/YOLO landmarker unavailable ({e}); falling back to MediaPipe Tasks worker"
+                    );
+                    open_mediapipe(root)
+                }
             }
         }
+        InferBackend::MediaPipe => {
+            info!(backend = "mediapipe", "using MediaPipe Tasks Python worker");
+            open_mediapipe(root)
+        }
     }
-    let mp = MpProcessLandmarker::spawn_auto(root)
-        .with_context(|| {
-            format!(
-                "MediaPipe landmarker worker failed (need mediapipe Python + {}). \
-                 Set GESTURE_MP_PYTHON to a venv with mediapipe.",
-                root.join("models/hand_landmarker.task").display()
-            )
-        })?;
-    Ok(Box::new(mp))
 }
 
 fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Result<()> {
@@ -228,7 +268,8 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
 
         let mut cam = V4lCamera::open(camera_index)
             .with_context(|| format!("open V4L2 camera index {camera_index} (/dev/video{camera_index})"))?;
-        let mut landmarker = open_landmarker(&root, args.model.as_ref())?;
+        let backend = parse_infer_backend(&args.infer);
+        let mut landmarker = open_landmarker(&root, args.model.as_ref(), backend)?;
 
         let mut gate = ControlGate::new();
         if arm {
@@ -244,6 +285,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             screen = %format!("{}x{}", screen.0, screen.1),
             camera = camera_index,
             capture = %format!("{cw}x{ch}"),
+            infer = %args.infer,
             uinput_keys = keys.is_some(),
             "live session armed — camera + landmarker + uinput"
         );
@@ -251,6 +293,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let t0 = Instant::now();
         let mut frames: u64 = 0;
         let mut last_log = Instant::now();
+        let mut frames_since_log: u64 = 0;
         let mut consecutive_misses = 0u32;
 
         while !stop.load(Ordering::SeqCst) {
@@ -300,16 +343,25 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             }
 
             frames += 1;
+            frames_since_log += 1;
             if frames == 1 || last_log.elapsed() >= Duration::from_secs(5) {
+                let elapsed = last_log.elapsed().as_secs_f64().max(1e-3);
+                let fps = if frames == 1 {
+                    0.0
+                } else {
+                    frames_since_log as f64 / elapsed
+                };
                 info!(
                     frames,
                     hands = obs.len(),
                     armed = state.armed,
                     mouse = mouse.len(),
                     system = system.len(),
+                    fps = format!("{fps:.1}"),
                     "live tick"
                 );
                 last_log = Instant::now();
+                frames_since_log = 0;
             }
         }
 
@@ -319,7 +371,12 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         if let Some(k) = keys.as_mut() {
             let _ = k.release_held();
         }
-        info!(frames, "live session stopped");
+        let total_s = t0.elapsed().as_secs_f64().max(1e-3);
+        info!(
+            frames,
+            avg_fps = format!("{:.1}", frames as f64 / total_s),
+            "live session stopped"
+        );
         Ok(())
     }
 }

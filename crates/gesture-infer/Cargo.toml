@@ -3,10 +3,10 @@ name = "gesture-infer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Hand landmarker backends (mock + V4L capture + MediaPipe worker + optional ONNX Runtime)"
+description = "Hand landmarker backends (V4L capture + YOLO26/ORT default + MediaPipe worker fallback)"
 
 [features]
-default = ["camera"]
+default = ["camera", "ort"]
 camera = ["dep:v4l"]
 ort = ["dep:ort", "dep:ndarray"]
 
@@ -16,7 +16,7 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-ndarray = { version = "0.16", optional = true }
-# Optional; enable with --features ort on a newer rustc if needed.
-ort = { version = "=2.0.0-rc.9", optional = true, default-features = false, features = ["download-binaries", "ndarray"] }
+ndarray = { version = "0.17", optional = true }
+# ONNX Runtime via pykeio/ort (downloadable ORT binaries + TLS for fetch).
+ort = { version = "=2.0.0-rc.15", optional = true, default-features = false, features = ["std", "download-binaries", "ndarray", "tls-rustls"] }
 v4l = { version = "0.14", optional = true }

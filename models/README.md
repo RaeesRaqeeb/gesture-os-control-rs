@@ -1,68 +1,65 @@
-# Quantized hand landmarker
+# Hand landmarker models
 
-Production inference targets a **CPU-friendly quantized** hand landmarker, not the Python MediaPipe Tasks wheel.
+Production inference defaults to **in-process YOLO26 hand-pose** via ONNX Runtime
+(`ort` crate, downloadable ORT binaries). MediaPipe Tasks `.task` remains an
+optional Python-worker fallback.
 
-## Recommended asset (v1)
+## YOLO26 hand pose (default)
 
 | Item | Choice |
 |------|--------|
-| Source | Google MediaPipe **Hand Landmarker** (lite / full) |
-| Format for Rust | **ONNX** (INT8 dynamic or static quantization preferred) |
-| Runtime | ONNX Runtime via the `ort` crate (`--features ort`) |
-| Fallback | TFLite Interpreter (future) if ORT packaging is painful on a distro |
+| Source | [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection) `yolo26_hand_pose` |
+| Format | ONNX (FP16 recommended; FP32 also available) |
+| Input | `(1, 3, 640, 640)` NCHW RGB float32, 0..1 (letterboxed) |
+| Output | `(1, 300, 69)` NMS-free: `xyxy, conf, class, 21×(x,y,vis)` MediaPipe order |
+| Runtime | ONNX Runtime via `ort` (`download-binaries`) |
+| License | **AGPL-3.0** (Ultralytics YOLO26 base) or Ultralytics Enterprise — see `YOLO26_LICENSE.txt` |
 
-### Why ONNX Runtime first
+Smaller imgsz (320/416) is not published for this export; the session letterboxes
+camera frames to the model’s fixed 640. Override only if you re-export:
+`GESTURE_YOLO_IMGSZ` (must match the ONNX graph).
 
-- Builds cleanly in cloud CI with `ort`’s `download-binaries` feature.
-- MediaPipe Tasks `.task` bundles are awkward from pure Rust; converting the embedded TFLite graph once is simpler than linking MediaPipe C++.
-- INT8 ONNX keeps laptop CPU latency close to the lite TFLite landmarker used in lab demos.
-
-## Download + convert
+### Download
 
 ```bash
 # From repo root
-./scripts/download_model.sh
+./scripts/download_yolo26_hand_pose.sh
+# optional: YOLO26_VARIANT=fp32 ./scripts/download_yolo26_hand_pose.sh
 ```
 
-The script:
+Writes `models/yolo26_hand_pose_fp16.onnx` (gitignored) + `models/YOLO26_LICENSE.txt`.
 
-1. Downloads MediaPipe Hand Landmarker lite TFLite (or the Tasks `.task` and extracts the TFLite).
-2. Optionally converts to ONNX with `ai-edge-litert` / `tf2onnx` / `onnx` tooling when Python deps are present.
-3. Writes `models/hand_landmarker_lite.onnx` (or leaves a clear TODO if conversion tools are missing).
-
-### Manual quantization (when converting yourself)
+### Run (ORT default)
 
 ```bash
-# Example — after you have an FP32 ONNX graph:
-python scripts/quantize_onnx.py \
-  --input models/hand_landmarker_lite_fp32.onnx \
-  --output models/hand_landmarker_lite.onnx \
-  --per-channel
+cd /home/raqeeb/gesture-os-control-rs
+. "$HOME/.cargo/env"
+./scripts/download_yolo26_hand_pose.sh   # once
+
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
+  --screen 1920x1080 --camera 0 --arm
 ```
 
-Dynamic INT8 quantization (ONNX Runtime) is enough for landmark regression on CPU; static calibration needs a small RGB hand dataset if you chase maximum accuracy.
-
-## Wire-up (laptop live — default)
-
-Live sessions use the MediaPipe Tasks **`.task`** bundle via `scripts/mp_landmarker_worker.py` (needs a Python with `mediapipe`):
+Switch backends:
 
 ```bash
+export GESTURE_INFER=ort          # default — YOLO26 + ort
+export GESTURE_INFER=mediapipe    # Python MediaPipe Tasks worker
+export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx   # optional override
+```
+
+## MediaPipe Tasks (fallback)
+
+```bash
+./scripts/download_model.sh   # hand_landmarker.task
+export GESTURE_INFER=mediapipe
 export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
-# optional override:
-# export GESTURE_MODEL_TASK=/path/to/hand_landmarker.task
-cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --screen 1920x1080 --camera 0 --arm
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
 ```
 
-## Wire-up (optional ONNX)
+## Legacy conversion notes
 
-```bash
-cargo build -p gesture-os-daemon --features ort --release
-export GESTURE_MODEL=models/hand_landmarker_lite.onnx
-gesture-os-session --screen 1920x1080 --model "$GESTURE_MODEL"
-```
+The older MediaPipe→ONNX conversion path (`download_model.sh` + TFLite extract)
+is retained for experimentation; the live default no longer depends on it.
 
-Without a camera / for CI, use **`--dry-run`** (mock landmarks; no device or model blob required).
-
-## Parity note
-
-Python `HandTracker` uses MediaPipe Tasks Hand Landmarker. The Rust ORT path aims for the **same 21 landmarks + handedness**, then the `gesture-engine` crate owns all FSM/gesture parity. Exact numeric landmark noise will differ slightly after quantization; thresholds were copied from Python and can be tuned.
+Without a camera / for CI, use **`--dry-run`** (mock landmarks; no device or model blob).

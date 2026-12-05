@@ -1,9 +1,12 @@
 //! Hand landmarker abstraction + Linux camera capture.
 //!
-//! Production laptop path: V4L2 (`v4l`, YUYV→RGB) frames → MediaPipe Tasks worker
-//! (`MpProcessLandmarker`) using `models/hand_landmarker.task`.
-//! Optional ONNX Runtime backend: `--features ort`.
+//! Production laptop path (default): V4L2 (`v4l`, YUYV→RGB) frames → in-process
+//! YOLO26 hand-pose via ONNX Runtime (`OrtHandLandmarker`, `--features ort`).
+//! Optional fallback: MediaPipe Tasks Python worker (`MpProcessLandmarker`).
 //! Cloud CI uses [`MockLandmarker`] / `--dry-run` (no camera or model blob).
+//!
+//! Select backend with `GESTURE_INFER=ort|mediapipe` (default `ort` when the
+//! model file is present).
 
 use gesture_engine::{HandLabel, HandObservation};
 use thiserror::Error;
@@ -66,7 +69,7 @@ pub struct OrtHandLandmarker;
 impl OrtHandLandmarker {
     pub fn load(_model_path: impl AsRef<std::path::Path>) -> Result<Self, InferError> {
         Err(InferError::Unavailable(
-            "rebuild with `--features ort` and place a quantized ONNX model under models/".into(),
+            "rebuild with `--features ort` (default) and place YOLO26 ONNX under models/".into(),
         ))
     }
 }
@@ -83,6 +86,27 @@ pub fn parse_hand_label(s: &str) -> Option<HandLabel> {
         "left" => Some(HandLabel::Left),
         "right" => Some(HandLabel::Right),
         _ => None,
+    }
+}
+
+/// Which landmarker backend to prefer for live sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InferBackend {
+    Ort,
+    MediaPipe,
+}
+
+impl InferBackend {
+    /// Parse `GESTURE_INFER` (`ort` | `mediapipe`). Default: `ort`.
+    pub fn from_env() -> Self {
+        match std::env::var("GESTURE_INFER")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "mediapipe" | "mp" | "python" => Self::MediaPipe,
+            _ => Self::Ort,
+        }
     }
 }
 

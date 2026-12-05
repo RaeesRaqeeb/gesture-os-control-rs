@@ -14,7 +14,7 @@ name = "gesture-os-session"
 path = "src/session.rs"
 
 [features]
-default = ["camera"]
+default = ["camera", "ort"]
 camera = ["gesture-infer/camera"]
 ort = ["gesture-infer/ort"]
 

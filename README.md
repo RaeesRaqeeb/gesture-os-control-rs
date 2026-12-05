@@ -10,7 +10,7 @@ This is a **new repository**. It does not live inside the Python lab tree.
 |-------|------|
 | `gesture-engine` | Pure FSM / gate / role assigner (unit-tested; Python parity) |
 | `gesture-input` | Linux `/dev/uinput` absolute mouse + Super/Ctrl key combos |
-| `gesture-infer` | V4L2 capture (`v4l` YUYV→RGB) + MediaPipe Tasks worker + optional ORT |
+| `gesture-infer` | V4L2 capture + YOLO26/ORT landmarker (default) + MediaPipe worker fallback |
 | `gesture-voice` | Wake/sleep phrase parse + mock listener (**live mic deferred**) |
 | `gesture-os-daemon` | Binaries: `gesture-os-daemon` (supervisor), `gesture-os-session` (session) |
 
@@ -23,40 +23,53 @@ cargo build --release -p gesture-os-daemon
 cargo test --workspace
 ```
 
-Optional ONNX Runtime backend (when you have `models/*.onnx`):
-
-```bash
-cargo build --release -p gesture-os-daemon --features ort
-```
+`ort` (ONNX Runtime with downloadable binaries) is enabled by default. To build
+without it: `cargo build -p gesture-os-daemon --no-default-features --features camera`.
 
 ## Run — Linux desktop (real camera + uinput)
 
-**What works today:** laptop V4L2 webcam → MediaPipe Hand Landmarker (`.task` via Python worker) → gesture engine → `/dev/uinput` mouse + keys. Session starts **armed** (`--arm`, default).
+**Default landmarker:** in-process **YOLO26 hand-pose** ONNX via `ort` (21 MediaPipe-order keypoints).  
+**Fallback:** MediaPipe Tasks `.task` via `scripts/mp_landmarker_worker.py` (`GESTURE_INFER=mediapipe`).
 
-**What does not:** live microphone / wake-word ASR (Vosk). Voice is deferred — do not expect “wake up buddy” to open the camera. Use the session binary directly, or the daemon with `--mock-voice --auto-wake`.
+Session starts **armed** (`--arm`, default). Live mic / wake-word ASR is deferred.
 
-### Exact command (recommended)
+### Download the YOLO26 model (once)
+
+```bash
+./scripts/download_yolo26_hand_pose.sh
+```
+
+Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
+
+### Exact command (ORT / YOLO26 — recommended)
 
 ```bash
 cd /home/raqeeb/gesture-os-control-rs
 . "$HOME/.cargo/env"
 
-# Python with mediapipe (lab venv on this machine)
-export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
+# optional; ort is the default
+export GESTURE_INFER=ort
 
-# Live session: opens /dev/video0, landmarker worker, /dev/uinput
 cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
   --screen 1920x1080 --camera 0 --arm
 ```
 
-Stop with Ctrl-C.
+Stop with Ctrl-C. Live ticks log `fps=…` every ~5s.
 
-Permissions already needed on this laptop: write ACL on `/dev/video0` and `/dev/uinput` (or `video`/`input` groups + udev). Model file: `models/hand_landmarker.task`.
+### MediaPipe Python worker (optional fallback)
+
+```bash
+export GESTURE_INFER=mediapipe
+export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
+  --screen 1920x1080 --camera 0 --arm
+```
+
+Permissions: write ACL on `/dev/video0` and `/dev/uinput` (or `video`/`input` groups + udev).
 
 ### Supervisor with mock wake (still no mic)
 
 ```bash
-export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
 cargo run -p gesture-os-daemon --release -- \
   --mock-voice --auto-wake --screen 1920x1080
 ```
@@ -70,11 +83,14 @@ cargo run -p gesture-os-daemon --bin gesture-os-session -- --dry-run --dry-frame
 cargo run -p gesture-os-daemon -- --mock-voice --auto-wake --dry-run
 ```
 
-## Model
+## Model / backends
 
-See [`models/README.md`](models/README.md) and `./scripts/download_model.sh`.
+| Backend | Env | Asset |
+|---------|-----|--------|
+| YOLO26 + ort (default) | `GESTURE_INFER=ort` | `models/yolo26_hand_pose_fp16.onnx` |
+| MediaPipe Tasks worker | `GESTURE_INFER=mediapipe` | `models/hand_landmarker.task` + mediapipe Python |
 
-Live default uses MediaPipe Tasks (`hand_landmarker.task`) through `scripts/mp_landmarker_worker.py`. ONNX (`--features ort` + `GESTURE_MODEL=…onnx`) is optional once conversion exists.
+See [`models/README.md`](models/README.md).
 
 ## Install (systemd user unit)
 
@@ -92,15 +108,15 @@ Live default uses MediaPipe Tasks (`hand_landmarker.task`) through `scripts/mp_l
 | System keys (Super+H, Ctrl+Tab, …) | ✅ | ✅ |
 | Volume via wpctl/pactl | ✅ | ✅ (when tools exist) |
 | Voice wake/sleep phrases | ✅ Vosk | ✅ parse + mock; **live mic/Vosk deferred** |
-| Camera → hand landmarker | ✅ MediaPipe | ✅ V4L2 + MediaPipe Tasks worker (ORT optional) |
+| Camera → hand landmarker | ✅ MediaPipe | ✅ V4L2 + YOLO26/ORT (MediaPipe optional) |
 | Streamlit UI | ✅ lab | ❌ out of scope |
 
 ### Honest gaps
 
 - **Voice / wake words:** not live yet. `--arm` or `--mock-voice --auto-wake` only.
-- **ONNX INT8 path:** scaffolded; laptop live path uses the MediaPipe `.task` worker until ONNX conversion is finished.
+- **YOLO26 imgsz:** published ONNX is 640×640; letterbox from capture (no 320/416 export yet).
 - **`/dev/uinput` / camera:** require a real Linux desktop with device access (this repo’s dry-run covers CI).
 
 ## License
 
-MIT
+MIT for this Rust code. **Bundled/downloaded YOLO26 weights are AGPL-3.0** (Ultralytics) unless you use an Enterprise license — see `models/YOLO26_LICENSE.txt`.
