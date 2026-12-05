@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Gesture OS Control
+GenericName=Hand gesture mouse
+Comment=Start YOLO/CUDA hand-gesture cursor control (no voice)
+Exec=PLACEHOLDER_ROOT/scripts/launch_session_desktop.sh
+Path=PLACEHOLDER_ROOT
+Icon=PLACEHOLDER_ROOT/deploy/icons/gesture-os-control.svg
+Terminal=true
+Categories=Utility;Accessibility;
+Keywords=gesture;mouse;hand;cuda;yolo;
+StartupNotify=true

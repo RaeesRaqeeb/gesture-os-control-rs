@@ -124,31 +124,34 @@ Baseline for comparison: the Python lab ([Mouse-controller](https://github.com/R
 
 Offline ORT microbench (`best.onnx` @416): CPU p50 **36.5 ms** vs CUDA p50 **11.6 ms** (see table above).
 
-### Voice daemon (background, GPU)
+### Desktop launcher (recommended — no voice)
 
-Always-on mic supervisor: say **wake up buddy** to start the CUDA session, **sleep buddy** to stop it.
+Clickable icon starts the CUDA session; **Ctrl+C** in the terminal stops it. The always-on mic/voice daemon is **not** enabled.
 
 ```bash
-# One-time
-./scripts/setup_ort_cuda_libs.sh
-./scripts/setup_vosk_voice.sh          # vosk + small EN model (~40 MB)
-cargo build --release -p gesture-os-daemon --features ort-cuda
-
-# Foreground (logs in this terminal)
-./scripts/run_daemon_cuda.sh
-# or: GESTURE_SCREEN=1920x1080 GESTURE_CAMERA=0 ./scripts/run_daemon_cuda.sh
-# or: ./scripts/run_daemon_cuda.sh --screen 1920x1080 --camera 0
-
-# Or install as a user systemd service
 ./deploy/install.sh
-systemctl --user daemon-reload
-systemctl --user enable --now gesture-os-control.service
-journalctl --user -u gesture-os-control.service -f
+# Then double-click “Gesture OS Control” on the Desktop
+# or: ./scripts/launch_session_desktop.sh
 ```
 
-Needs mic capture (`pw-record` or `parec`), `/dev/video*`, and `/dev/uinput`.
+Needs `/dev/video*` and `/dev/uinput` access.
 
-Needs `/dev/video*` and `/dev/uinput` access for the live session.
+### Voice daemon (optional / opt-in)
+
+Mic wake/sleep is optional — detection is weak on short Vosk. Prefer the desktop icon above.
+
+```bash
+./scripts/setup_vosk_voice.sh
+./scripts/run_daemon_cuda.sh
+# or: systemctl --user enable --now gesture-os-control.service
+```
+
+To stop a previously enabled voice service:
+
+```bash
+systemctl --user stop gesture-os-control.service
+systemctl --user disable gesture-os-control.service
+```
 
 On **GNOME Wayland**, absolute uinput mice are often ignored (device shows up as a joystick). The session auto-selects **relative** pointer deltas (`GESTURE_POINTER=rel`). Force absolute only on X11 with `GESTURE_POINTER=abs`.
 
@@ -191,11 +194,11 @@ cargo build -p gesture-os-daemon --release --bin gesture-probe
 cargo run -p gesture-os-daemon --bin gesture-os-session -- --dry-run --dry-frames 30
 ```
 
-## Install (systemd user unit)
+## Install (desktop icon)
 
 ```bash
 ./deploy/install.sh
-systemctl --user enable --now gesture-os-control.service
+# Double-click “Gesture OS Control” on the Desktop (Ctrl+C to stop)
 ```
 
 ## License
