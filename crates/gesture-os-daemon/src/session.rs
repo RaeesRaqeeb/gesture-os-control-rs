@@ -348,11 +348,17 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0.40);
             engine.config.pinch_threshold = pinch;
+            // 2.5s hold made drag-select feel broken; YOLO needs a short clutch.
+            engine.config.hold_time = std::env::var("GESTURE_HOLD_TIME")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0.35);
             engine.set_finger_hysteresis(1.12, 1.00, 1.00, 0.88);
             engine.config.frame_edge_margin = 0.002;
             engine.set_yolo_pinch_quirk(true);
             info!(
                 pinch_threshold = pinch,
+                hold_time = engine.config.hold_time,
                 role_min_score = role_min,
                 yolo_pinch_quirk = true,
                 "YOLO/ORT gesture thresholds loosened vs MediaPipe defaults"

@@ -429,16 +429,20 @@ impl TwoHandGestureEngine {
         // be far away (rejects idle frames where only the middle tip collapses).
         let index_pinch =
             pi < thr || (pm < thr && !index && pi <= pm + 0.42);
-        // True middle-pinch right-click: index stays extended, middle curls in.
-        let right_click = pm < thr && index && !middle && pi > thr;
+        // True middle-pinch right-click: index stays extended, middle closer than index.
+        let right_click =
+            pm < thr * 1.05 && index && !middle && pi > pm + 0.08;
         let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
 
+        // Tighter release than MediaPipe — sticky pinch made clicks feel laggy.
+        let yolo_rel = thr * (self.config.release_factor * 0.92).max(1.05);
         if self.right_pose == "pinch"
-            && (pi <= rel || (pm <= rel && !index && pi <= pm + 0.50))
+            && (pi <= yolo_rel || (pm <= yolo_rel && !index && pi <= pm + 0.50))
         {
             return "pinch".into();
         }
-        if self.right_pose == "right_click" && right_click && pm <= rel {
+        // Prefer right-click when middle is clearly closer than index.
+        if self.right_pose == "right_click" && pm <= yolo_rel && index && pm + 0.05 < pi {
             return "right_click".into();
         }
         if self.right_pose == "middle_click" && middle_click && pr <= rel {
@@ -488,8 +492,14 @@ impl TwoHandGestureEngine {
         let pi = feat.pinch_index;
         let pm = feat.pinch_middle;
 
-        // Hold OK with looser release — YOLO tip spacing jitters above MediaPipe's.
-        if self.left_pose == "ok" && pi <= rel * 1.6 && middle && ring && pinky {
+        // Hold OK only while tips stay pinched. Fully open palm must leave OK
+        // so app_switch can run (was stuck on ok → gnome workspace swipes).
+        if self.left_pose == "ok"
+            && pi <= 0.78
+            && middle
+            && ring
+            && pinky
+        {
             return "ok".into();
         }
         if self.left_pose == "workspace" && pm <= rel && index {
@@ -617,25 +627,15 @@ impl TwoHandGestureEngine {
 
         match pose.as_str() {
             "ok" => {
-                let (palm_x, _) = Self::palm_anchor(&left.landmarks_px);
+                // OK = launcher toggle only. Workspace / app-switch are separate poses
+                // (index-point `workspace`, open-palm `app_switch`).
                 let mut actions = Vec::new();
                 if forced || (prev != "ok" && self.edge_discrete("ok", timestamp, DISCRETE_COOLDOWN_S))
                 {
                     actions.push(SystemAction::new(SystemActionType::ToggleLauncher));
-                    self.tab_anchor_x = Some(palm_x);
-                } else if let Some(ax) = self.tab_anchor_x {
-                    let dx = palm_x - ax;
-                    let step = (0.45 * feat.palm_scale).max(40.0);
-                    if dx.abs() >= step && self.edge_discrete("gnome_ws", timestamp, 0.22) {
-                        let kind = if dx > 0.0 {
-                            SystemActionType::GnomeWorkspaceNext
-                        } else {
-                            SystemActionType::GnomeWorkspacePrev
-                        };
-                        actions.push(SystemAction::new(kind));
-                        self.tab_anchor_x = Some(palm_x);
-                    }
                 }
+                self.tab_anchor_x = None;
+                self.tab_anchor_y = None;
                 ended.extend(actions);
                 (ended, debug, Some(feat))
             }
