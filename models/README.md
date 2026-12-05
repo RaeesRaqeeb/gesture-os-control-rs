@@ -42,16 +42,26 @@ python scripts/quantize_onnx.py \
 
 Dynamic INT8 quantization (ONNX Runtime) is enough for landmark regression on CPU; static calibration needs a small RGB hand dataset if you chase maximum accuracy.
 
-## Wire-up
+## Wire-up (laptop live — default)
+
+Live sessions use the MediaPipe Tasks **`.task`** bundle via `scripts/mp_landmarker_worker.py` (needs a Python with `mediapipe`):
+
+```bash
+export GESTURE_MP_PYTHON="/home/raqeeb/Mouse controller/.venv/bin/python"
+# optional override:
+# export GESTURE_MODEL_TASK=/path/to/hand_landmarker.task
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --screen 1920x1080 --camera 0 --arm
+```
+
+## Wire-up (optional ONNX)
 
 ```bash
 cargo build -p gesture-os-daemon --features ort --release
 export GESTURE_MODEL=models/hand_landmarker_lite.onnx
-# camera path still dry-run in cloud; on a Linux desktop with uinput + V4L2:
-gesture-os-session --screen 1920x1080
+gesture-os-session --screen 1920x1080 --model "$GESTURE_MODEL"
 ```
 
-Without `--features ort`, the daemon uses **mock landmarks** (`--dry-run`) so CI never downloads multi‑MB blobs.
+Without a camera / for CI, use **`--dry-run`** (mock landmarks; no device or model blob required).
 
 ## Parity note
 

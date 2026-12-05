@@ -1,10 +1,18 @@
-//! Hand landmarker abstraction.
+//! Hand landmarker abstraction + Linux camera capture.
 //!
-//! Production path: quantized ONNX hand landmarker (see `models/README.md`).
-//! Cloud CI uses [`MockLandmarker`] so builds never need a camera or model blob.
+//! Production laptop path: V4L2 (`v4l`, YUYV→RGB) frames → MediaPipe Tasks worker
+//! (`MpProcessLandmarker`) using `models/hand_landmarker.task`.
+//! Optional ONNX Runtime backend: `--features ort`.
+//! Cloud CI uses [`MockLandmarker`] / `--dry-run` (no camera or model blob).
 
 use gesture_engine::{HandLabel, HandObservation};
 use thiserror::Error;
+
+mod capture;
+mod mp_process;
+
+pub use capture::{CameraCapture, CaptureError, OwnedRgbFrame, V4lCamera};
+pub use mp_process::MpProcessLandmarker;
 
 #[derive(Debug, Error)]
 pub enum InferError {
@@ -106,5 +114,16 @@ mod tests {
         let out = m.detect(&frame).unwrap();
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].label, HandLabel::Right);
+    }
+
+    #[test]
+    fn flip_horizontal_swaps_edges() {
+        let mut frame = OwnedRgbFrame {
+            width: 2,
+            height: 1,
+            data: vec![1, 2, 3, 4, 5, 6],
+        };
+        frame.flip_horizontal_inplace();
+        assert_eq!(frame.data, vec![4, 5, 6, 1, 2, 3]);
     }
 }

@@ -14,7 +14,8 @@ name = "gesture-os-session"
 path = "src/session.rs"
 
 [features]
-default = []
+default = ["camera"]
+camera = ["gesture-infer/camera"]
 ort = ["gesture-infer/ort"]
 
 [dependencies]
@@ -28,3 +29,4 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+ctrlc = "3.4"

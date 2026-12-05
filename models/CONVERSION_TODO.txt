@@ -1,0 +1,8 @@
+Place a quantized ONNX hand landmarker at:
+  /agent/repos/gesture-os-control-rs/models/hand_landmarker_lite.onnx
+
+Source task downloaded to:
+  /agent/repos/gesture-os-control-rs/models/hand_landmarker.task
+
+Build Rust with: cargo build -p gesture-os-daemon --features ort --release
+Until then, use: gesture-os-session --dry-run

@@ -3,16 +3,20 @@ name = "gesture-infer"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Hand landmarker backends (mock + optional ONNX Runtime)"
+description = "Hand landmarker backends (mock + V4L capture + MediaPipe worker + optional ONNX Runtime)"
 
 [features]
-default = []
+default = ["camera"]
+camera = ["dep:v4l"]
 ort = ["dep:ort", "dep:ndarray"]
 
 [dependencies]
 gesture-engine = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 ndarray = { version = "0.16", optional = true }
 # Optional; enable with --features ort on a newer rustc if needed.
 ort = { version = "=2.0.0-rc.9", optional = true, default-features = false, features = ["download-binaries", "ndarray"] }
+v4l = { version = "0.14", optional = true }

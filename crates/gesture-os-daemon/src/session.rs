@@ -1,24 +1,35 @@
 //! Headless gesture session — Python `headless_session.py` parity.
 //!
-//! Without a camera (cloud CI / `--dry-run`), runs a short synthetic loop to
-//! prove the gate + engine + input routing path.
+//! Live path (Linux desktop): V4L2 camera → MediaPipe Tasks landmarker →
+//! gesture-engine → `/dev/uinput`. Use `--dry-run` for synthetic CI smoke.
+//!
+//! Voice wake/sleep stays with `gesture-os-daemon` and is **deferred** (mock /
+//! `--arm` only) until Vosk/mic lands — this binary does not open a microphone.
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::Parser;
 use gesture_engine::{
-    topology::NUM_LANDMARKS, AssignedHands, ControlGate, HandLabel, HandObservation, RoleAssigner,
+    topology::NUM_LANDMARKS, ControlGate, HandLabel, HandObservation, RoleAssigner,
     TwoHandGestureEngine, VoiceCommand,
+};
+use gesture_infer::{
+    apply_selfie_labels, CameraCapture, HandLandmarker, MpProcessLandmarker, OrtHandLandmarker,
+    V4lCamera,
 };
 use gesture_input::{MockInput, PointerBackend, SystemBackend};
 use tracing::{info, warn};
 
 #[derive(Debug, Parser)]
-#[command(name = "gesture-os-session", about = "Headless gesture OS control session")]
+#[command(
+    name = "gesture-os-session",
+    about = "Headless gesture OS control session (camera + landmarker + uinput)"
+)]
 struct Args {
     /// Screen size WxH (absolute uinput range).
     #[arg(long, default_value = "1920x1080", env = "GESTURE_SCREEN")]
@@ -28,13 +39,26 @@ struct Args {
     #[arg(long, default_value_t = false)]
     dry_run: bool,
 
-    /// Frames to process in dry-run before exit (0 = forever until signal).
+    /// Frames to process in dry-run before exit (0 = 30).
     #[arg(long, default_value_t = 30)]
     dry_frames: u32,
 
     /// Arm the control gate immediately (Python headless does this after voice wake).
+    /// Default true because live mic/Vosk wake is deferred — start armed for desktop use.
     #[arg(long, default_value_t = true)]
     arm: bool,
+
+    /// V4L2 camera index (`/dev/videoN`). Prefer the laptop webcam (index 0).
+    #[arg(long, default_value_t = 0, env = "GESTURE_CAMERA")]
+    camera: u32,
+
+    /// Optional ONNX model path (`--features ort`). When unset, uses MediaPipe Tasks worker.
+    #[arg(long, env = "GESTURE_MODEL")]
+    model: Option<PathBuf>,
+
+    /// Repo root for locating `scripts/mp_landmarker_worker.py` + `models/`.
+    #[arg(long, env = "GESTURE_ROOT")]
+    root: Option<PathBuf>,
 }
 
 fn parse_screen(s: &str) -> Result<(i32, i32)> {
@@ -43,6 +67,20 @@ fn parse_screen(s: &str) -> Result<(i32, i32)> {
         .or_else(|| s.split_once('X'))
         .context("screen must look like 1920x1080")?;
     Ok((w.parse()?, h.parse()?))
+}
+
+fn repo_root(explicit: Option<PathBuf>) -> PathBuf {
+    if let Some(p) = explicit {
+        return p;
+    }
+    if let Ok(p) = std::env::var("CARGO_MANIFEST_DIR") {
+        // crates/gesture-os-daemon → repo root
+        let manifest = PathBuf::from(p);
+        if let Some(root) = manifest.parent().and_then(|c| c.parent()) {
+            return root.to_path_buf();
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
 }
 
 fn synth_open_right() -> HandObservation {
@@ -120,71 +158,170 @@ fn run_dry(screen: (i32, i32), frames: u32, arm: bool) -> Result<()> {
     Ok(())
 }
 
-fn run_live(screen: (i32, i32), arm: bool) -> Result<()> {
+fn install_stop_flag() -> Arc<AtomicBool> {
+    let stop = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&stop);
+    if let Err(e) = ctrlc::set_handler(move || {
+        flag.store(true, Ordering::SeqCst);
+    }) {
+        warn!("ctrlc handler not installed ({e}); rely on SIGTERM from parent");
+    }
+    stop
+}
+
+fn open_landmarker(
+    root: &std::path::Path,
+    onnx_model: Option<&PathBuf>,
+) -> Result<Box<dyn HandLandmarker>> {
+    if let Some(path) = onnx_model {
+        match OrtHandLandmarker::load(path) {
+            Ok(m) => {
+                info!(model = %path.display(), "using ONNX Runtime landmarker");
+                return Ok(Box::new(m));
+            }
+            Err(e) => {
+                warn!("ONNX landmarker unavailable ({e}); falling back to MediaPipe Tasks worker");
+            }
+        }
+    }
+    let mp = MpProcessLandmarker::spawn_auto(root)
+        .with_context(|| {
+            format!(
+                "MediaPipe landmarker worker failed (need mediapipe Python + {}). \
+                 Set GESTURE_MP_PYTHON to a venv with mediapipe.",
+                root.join("models/hand_landmarker.task").display()
+            )
+        })?;
+    Ok(Box::new(mp))
+}
+
+fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Result<()> {
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (screen, arm, camera_index, args);
+        warn!("live mode requires Linux; running dry-run");
+        return run_dry(screen, 30, arm);
+    }
+
     #[cfg(target_os = "linux")]
     {
         use gesture_input::{LinuxPointer, LinuxSystemRouter};
 
-        let stop = Arc::new(AtomicBool::new(false));
-        {
-            let stop = Arc::clone(&stop);
-            ctrlc_stub(stop);
-        }
+        let root = repo_root(args.root.clone());
+        let stop = install_stop_flag();
 
-        let mut pointer = match LinuxPointer::open(screen) {
-            Ok(p) => p,
-            Err(e) => {
-                warn!("uinput pointer unavailable ({e}); falling back to dry-run mock");
-                return run_dry(screen, 30, arm);
-            }
-        };
+        info!(
+            "voice wake/sleep is deferred — session starts via --arm (default true); \
+             no microphone is opened by gesture-os-session"
+        );
+
+        let mut pointer = LinuxPointer::open(screen).with_context(|| {
+            "open /dev/uinput pointer (need write ACL or input group + udev rule)".to_string()
+        })?;
         let mut keys = match LinuxSystemRouter::open() {
-            Ok(k) => k,
+            Ok(k) => Some(k),
             Err(e) => {
-                warn!("uinput keys unavailable ({e}); continuing pointer-only");
-                // Use mock for keys
-                let mut gate = ControlGate::new();
-                if arm {
-                    gate.handle_voice(VoiceCommand::VoiceActivate);
-                }
-                info!("live pointer open; camera capture not wired in this milestone — use --dry-run or supply fixtures");
-                let _ = AssignedHands::default();
-                let _ = pointer;
-                return Ok(());
+                warn!("uinput keys unavailable ({e}); pointer-only mode");
+                None
             }
         };
+
+        let mut cam = V4lCamera::open(camera_index)
+            .with_context(|| format!("open V4L2 camera index {camera_index} (/dev/video{camera_index})"))?;
+        let mut landmarker = open_landmarker(&root, args.model.as_ref())?;
 
         let mut gate = ControlGate::new();
         if arm {
             gate.handle_voice(VoiceCommand::VoiceActivate);
         }
+        let mut roles = RoleAssigner::default();
+        let mut engine = TwoHandGestureEngine::new(screen, None);
+        engine.update_config_dual(0.28, 2.5);
+
+        let (cw, ch) = cam.frame_size();
         info!(
-            "live session armed screen={}x{} (camera capture: see README; use --dry-run in cloud)",
-            screen.0, screen.1
+            armed = arm,
+            screen = %format!("{}x{}", screen.0, screen.1),
+            camera = camera_index,
+            capture = %format!("{cw}x{ch}"),
+            uinput_keys = keys.is_some(),
+            "live session armed — camera + landmarker + uinput"
         );
 
-        // Camera path deferred: nokhwa/v4l needs a real device. Keep process alive
-        // so systemd + voice daemon lifecycle matches Python until capture lands.
+        let t0 = Instant::now();
+        let mut frames: u64 = 0;
+        let mut last_log = Instant::now();
+        let mut consecutive_misses = 0u32;
+
         while !stop.load(Ordering::SeqCst) {
-            thread::sleep(Duration::from_millis(200));
+            let mut owned = match cam.grab() {
+                Ok(f) => f,
+                Err(e) => {
+                    consecutive_misses += 1;
+                    if consecutive_misses == 1 || consecutive_misses % 30 == 0 {
+                        warn!("camera grab failed ({e}); retrying");
+                    }
+                    thread::sleep(Duration::from_millis(30));
+                    continue;
+                }
+            };
+            consecutive_misses = 0;
+            owned.flip_horizontal_inplace();
+            let (fw, fh) = (owned.width as i32, owned.height as i32);
+            let view = owned.as_view();
+
+            let mut obs = match landmarker.detect(&view) {
+                Ok(o) => o,
+                Err(e) => {
+                    warn!("landmarker detect failed: {e}");
+                    thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+            };
+            apply_selfie_labels(&mut obs);
+
+            let now = t0.elapsed().as_secs_f64();
+            let assigned = roles.assign(&obs, (fw, fh));
+            let frame_out =
+                engine.process(&assigned, now, (fw, fh), gate.state.volume_unlocked);
+            let (mouse, system, state) = gate.route(&frame_out);
+
+            if let Err(e) = pointer.execute_mouse(&mouse) {
+                warn!("pointer execute: {e}");
+            }
+            if let Some(k) = keys.as_mut() {
+                k.adopt_volume_baseline(state.volume_baseline);
+                if let Err(e) = k.execute_system(&system) {
+                    warn!("keys execute: {e}");
+                }
+                if let Some(b) = k.volume_baseline() {
+                    gate.state.volume_baseline = Some(b);
+                }
+            }
+
+            frames += 1;
+            if frames == 1 || last_log.elapsed() >= Duration::from_secs(5) {
+                info!(
+                    frames,
+                    hands = obs.len(),
+                    armed = state.armed,
+                    mouse = mouse.len(),
+                    system = system.len(),
+                    "live tick"
+                );
+                last_log = Instant::now();
+            }
         }
 
-        let _ = keys.release_held();
+        let release = engine.release();
+        let _ = pointer.execute_mouse(&release);
         let _ = pointer.release_all();
+        if let Some(k) = keys.as_mut() {
+            let _ = k.release_held();
+        }
+        info!(frames, "live session stopped");
         Ok(())
     }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (screen, arm);
-        warn!("live mode requires Linux; running dry-run");
-        run_dry(screen, 30, arm)
-    }
-}
-
-fn ctrlc_stub(stop: Arc<AtomicBool>) {
-    // Avoid extra dependency: rely on SIGTERM via simple signal on Linux later.
-    // For now, daemon parent kills the child.
-    let _ = stop;
 }
 
 fn main() -> Result<()> {
@@ -200,6 +337,9 @@ fn main() -> Result<()> {
     if args.dry_run || std::env::var_os("GESTURE_DRY_RUN").is_some() {
         run_dry(screen, args.dry_frames, args.arm)
     } else {
-        run_live(screen, args.arm)
+        if cfg!(not(feature = "camera")) {
+            bail!("live path needs `--features camera` (default); or pass --dry-run");
+        }
+        run_live(screen, args.arm, args.camera, &args)
     }
 }
