@@ -17,8 +17,16 @@ Headless Linux gesture control: webcam → hand landmarker → two-hand gestures
 ## Build
 
 ```bash
+# CPU ORT (default — what the laptop CPU benches use)
 cargo build --release -p gesture-os-daemon
 cargo test --workspace
+```
+
+**NVIDIA GPU (Quadro T2000 / CUDA EP):**
+
+```bash
+# Needs CUDA toolkit ≥13.2 + cuDNN ≥9.23 on PATH (sm_75+).
+cargo build --release -p gesture-os-daemon --features ort-cuda
 ```
 
 ONNX Runtime (`ort`) is enabled by default. Without it:
@@ -66,13 +74,33 @@ cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
   --screen 1920x1080 --camera 0 --arm
 ```
 
-Needs `/dev/video*` and `/dev/uinput` access.
+**Live on Quadro T2000 (CUDA):**
+
+```bash
+cargo build --release -p gesture-os-daemon --features ort-cuda
+export GESTURE_INFER=ort
+export GESTURE_ORT_EP=cuda   # default when built with ort-cuda; set =cpu to force CPU
+./target/release/gesture-os-session --screen 1920x1080 --camera 0 --arm
+```
+
+**Offline speed (CPU vs GPU, no camera) — Quadro T2000:**
+
+```bash
+# First run downloads onnxruntime-gpu[cuda,cudnn] (~1 GB) via uv
+./scripts/bench_ort_detect.sh                                    # CPU + CUDA
+DEVICE=cuda GESTURE_MODEL=models/best.onnx ./scripts/bench_ort_gpu.sh
+```
+
+On this machine @416 `best.onnx`: CPU ~41 ms p50 (~24 FPS) vs CUDA ~12 ms p50 (~84 FPS), inference only.
+
+Needs `/dev/video*` and `/dev/uinput` access for the live session.
 
 ### Backends
 
 | Backend | Env | Notes |
 |---------|-----|--------|
-| YOLO26 + ORT | `GESTURE_INFER=ort` | Default |
+| YOLO26 + ORT | `GESTURE_INFER=ort` | Default (CPU EP unless built with `ort-cuda`) |
+| YOLO26 + ORT CUDA | `--features ort-cuda` + `GESTURE_ORT_EP=cuda` | Quadro T2000 / NVIDIA GPU |
 | MediaPipe Tasks | `GESTURE_INFER=mediapipe` | Set `GESTURE_MP_PYTHON` to a venv with mediapipe |
 | Hybrid | `GESTURE_INFER=hybrid` | YOLO for cursor; MediaPipe for tip-heavy poses |
 

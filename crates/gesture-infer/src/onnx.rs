@@ -26,6 +26,21 @@ const DEFAULT_CONF: f32 = 0.25;
 /// Max hands returned per frame (matches MediaPipe `max_num_hands=2`).
 const MAX_HANDS: usize = 2;
 
+/// Prefer CUDA EP when built with `ort-cuda`, unless `GESTURE_ORT_EP=cpu`.
+///
+/// Set `GESTURE_ORT_EP=cuda` to force (no-op without the feature).
+fn prefer_cuda_ep() -> bool {
+    match std::env::var("GESTURE_ORT_EP")
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "cpu" => false,
+        "cuda" | "gpu" => cfg!(feature = "ort-cuda"),
+        _ => cfg!(feature = "ort-cuda"),
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Letterbox {
     /// Input square size (model height/width).
@@ -89,8 +104,15 @@ impl OrtHandLandmarker {
         conf_threshold: f32,
     ) -> Result<Self, InferError> {
         let path = model_path.as_ref();
-        let env = ort::init()
-            .with_name("gesture-os-yolo26")
+        let prefer_cuda = prefer_cuda_ep();
+        let mut env_builder = ort::init().with_name("gesture-os-yolo26");
+        #[cfg(feature = "ort-cuda")]
+        if prefer_cuda {
+            env_builder = env_builder.with_execution_providers([
+                ort::ep::CUDA::default().with_device_id(0).build(),
+            ]);
+        }
+        let env = env_builder
             .build()
             .map_err(|e| InferError::Model(format!("ort env: {e}")))?;
 
@@ -103,14 +125,23 @@ impl OrtHandLandmarker {
                     .unwrap_or(4)
             });
 
-        let session = Session::builder(&env)
+        let mut session_builder = Session::builder(&env)
             .map_err(|e| InferError::Model(e.to_string()))?
             .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
             .map_err(|e| InferError::Model(e.to_string()))?
             .with_intra_threads(threads)
             .map_err(|e| InferError::Model(e.to_string()))?
             .with_inter_threads(1)
-            .map_err(|e| InferError::Model(e.to_string()))?
+            .map_err(|e| InferError::Model(e.to_string()))?;
+
+        #[cfg(feature = "ort-cuda")]
+        if prefer_cuda {
+            session_builder = session_builder
+                .with_execution_providers([ort::ep::CUDA::default().with_device_id(0).build()])
+                .map_err(|e| InferError::Model(format!("cuda ep: {e}")))?;
+        }
+
+        let session = session_builder
             .commit_from_file(path)
             .map_err(|e| InferError::Model(format!("load {}: {e}", path.display())))?;
 
@@ -144,6 +175,7 @@ impl OrtHandLandmarker {
             input_size,
             ort_threads = threads,
             conf_threshold,
+            prefer_cuda,
             "YOLO26 ONNX Runtime hand-pose landmarker ready"
         );
 

@@ -126,13 +126,42 @@ def pct(xs: list[float], p: float) -> float:
     return s[i]
 
 
-def bench_one(name: str, onnx: Path, images: list[Path], warmup: int, conf: float):
+def providers_for(device: str):
+    import onnxruntime as ort
+
+    if device in ("cuda", "gpu"):
+        try:
+            ort.preload_dlls()
+        except Exception as e:
+            print(f"preload_dlls warning: {e}")
+        avail = ort.get_available_providers()
+        if "CUDAExecutionProvider" not in avail:
+            raise SystemExit(
+                f"CUDAExecutionProvider not in {avail} — "
+                "pip/uv install 'onnxruntime-gpu[cuda,cudnn]' and check nvidia-smi"
+            )
+        return [("CUDAExecutionProvider", {"device_id": 0}), "CPUExecutionProvider"]
+    return ["CPUExecutionProvider"]
+
+
+def bench_one(
+    name: str,
+    onnx: Path,
+    images: list[Path],
+    warmup: int,
+    conf: float,
+    device: str = "cpu",
+):
     import onnxruntime as ort
 
     print(f"\n==> {name}: {onnx}")
-    sess = ort.InferenceSession(str(onnx), providers=["CPUExecutionProvider"])
+    providers = providers_for(device)
+    sess = ort.InferenceSession(str(onnx), providers=providers)
     size = session_imgsz(sess)
-    print(f"    input imgsz={size}  images={len(images)}  warmup={warmup}")
+    print(
+        f"    input imgsz={size}  images={len(images)}  warmup={warmup}  "
+        f"device={device}  providers={sess.get_providers()}"
+    )
 
     # warmup (not timed in stats)
     for path in images[: max(1, min(warmup, len(images)))]:
@@ -237,6 +266,12 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--warmup", type=int, default=5)
     ap.add_argument("--conf", type=float, default=0.25)
+    ap.add_argument(
+        "--device",
+        default="cpu",
+        choices=("cpu", "cuda", "gpu"),
+        help="ORT execution device (cuda/gpu needs onnxruntime-gpu)",
+    )
     ap.add_argument("--out", default="probe-out/bench_models.json")
     args = ap.parse_args()
 
@@ -254,8 +289,9 @@ def main():
     print(f"  OLD = {old_p}")
     print(f"  NEW = {new_p}")
 
-    old_s = bench_one("OLD", old_p, images, args.warmup, args.conf)
-    new_s = bench_one("NEW", new_p, images, args.warmup, args.conf)
+    device = "cuda" if args.device == "gpu" else args.device
+    old_s = bench_one("OLD", old_p, images, args.warmup, args.conf, device)
+    new_s = bench_one("NEW", new_p, images, args.warmup, args.conf, device)
 
     print("\n==> delta (NEW − OLD)")
     if old_s["imgsz"] != new_s["imgsz"]:

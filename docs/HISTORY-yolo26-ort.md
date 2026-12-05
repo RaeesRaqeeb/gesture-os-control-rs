@@ -21,6 +21,25 @@ Engineering notes for the YOLO26 ONNX Runtime landmarker path: why it was added,
 
 Camera grab is ~2 ms; almost all frame time is ORT inference. Fine-tuning improves landmark quality; it does not replace ORT with a faster architecture.
 
+## Latency (GPU ORT — Quadro T2000)
+
+Measured offline (`models/best.onnx` @416, inference only, Quadro T2000 / sm_75):
+
+| Device | p50 detect | Theoretical max FPS |
+|--------|------------|---------------------|
+| CPU ORT | ~41 ms | ~24 |
+| CUDA ORT | ~12 ms | ~84 |
+
+```bash
+cargo build --release -p gesture-os-daemon --features ort-cuda
+DEVICE=cuda GESTURE_MODEL=models/best.onnx ./scripts/bench_ort_gpu.sh
+# or CPU+GPU compare:
+GESTURE_MODEL=models/best.onnx ./scripts/bench_ort_detect.sh
+```
+
+Python microbench pulls `onnxruntime-gpu[cuda,cudnn]` via `uv` and calls `preload_dlls()`.  
+Rust `ort-cuda` needs CUDA toolkit ≥13.2 + cuDNN ≥9.23 on `PATH` for the live session binary.
+
 ## Fine-tune (4k+ gestures)
 
 When stock tips are weak, MediaPipe labels are distilled into YOLO (`scripts/finetune/`).  
