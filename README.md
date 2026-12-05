@@ -54,6 +54,8 @@ Override path: `export GESTURE_MODEL=models/yolo26_hand_pose_fp16.onnx` for the 
 
 **What YOLO vs MediaPipe means:** YOLO26 here is a fast hand *detector + 21 keypoints* ONNX model for CPU. Cursor tracking only needs coarse palm position (feels fast). Clicks / OK / peace need precise fingertip spacing — MediaPipe is still more reliable for those; hybrid keeps YOLO for the right hand and swaps in MediaPipe for the left.
 
+**Personal fine-tune (recommended when hybrid isn’t enough):** MediaPipe→YOLO distill on your webcam — see [`scripts/finetune/README.md`](scripts/finetune/README.md).
+
 Model is **AGPL-3.0** (Ultralytics YOLO26 base) unless you have an Enterprise license — see `models/YOLO26_LICENSE.txt` and [`models/README.md`](models/README.md).
 
 **Note:** Ultralytics’ `yolo26n-pose` + `hand-keypoints.yaml` snippet is a *training* recipe. There is no ready public **n**-hand ONNX; stock nano-pose is body keypoints, not hands.

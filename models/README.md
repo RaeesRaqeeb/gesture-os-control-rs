@@ -18,6 +18,9 @@ optional Python-worker fallback.
 There is **no public YOLO26n-hand** ONNX; stock `yolo26n-pose` is COCO **body** (17 points).  
 We keep the hand-finetuned **s** weights and export a **smaller input** (320) for speed.
 
+**Personal distill:** collect your hands → MediaPipe labels → fine-tune →  
+`models/yolo26_hand_pose_personal_*.onnx` — see `scripts/finetune/README.md`.
+
 ### Download / export
 
 ```bash

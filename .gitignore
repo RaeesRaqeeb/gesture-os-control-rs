@@ -16,3 +16,5 @@ os-control.log
 
 .venv-yolo/
 models/checkpoints/
+data/personal_hands/
+runs/
