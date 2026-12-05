@@ -77,11 +77,13 @@ cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
 **Live on Quadro T2000 (CUDA):**
 
 ```bash
+./scripts/setup_ort_cuda_libs.sh   # once — installs CUDA 13 + cuDNN into .venv-ort-cuda
 cargo build --release -p gesture-os-daemon --features ort-cuda
-export GESTURE_INFER=ort
-export GESTURE_ORT_EP=cuda   # default when built with ort-cuda; set =cpu to force CPU
-./target/release/gesture-os-session --screen 1920x1080 --camera 0 --arm
+./scripts/run_session_cuda.sh --screen 1920x1080 --camera 0 --arm
 ```
+
+`run_session_cuda.sh` puts NVIDIA libs on `LD_LIBRARY_PATH` and preloads them.  
+Without that, `ort-cuda` **silently falls back to CPU** and `best.onnx` @416 is ~70 ms (~14 FPS) — slower than MediaPipe. With CUDA libs: ~12–15 ms detect (~60–80 FPS theoretical).
 
 **Offline speed (CPU vs GPU, no camera) — Quadro T2000:**
 

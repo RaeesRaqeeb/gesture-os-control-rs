@@ -17,7 +17,7 @@ use ndarray::Array4;
 use ort::environment::Environment;
 use ort::session::Session;
 use ort::value::TensorRef;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::{HandLandmarker, InferError, RgbFrame};
 
@@ -38,6 +38,57 @@ fn prefer_cuda_ep() -> bool {
         "cpu" => false,
         "cuda" | "gpu" => cfg!(feature = "ort-cuda"),
         _ => cfg!(feature = "ort-cuda"),
+    }
+}
+
+/// Preload CUDA/cuDNN dylibs so the CUDA EP does not silently fall back to CPU.
+///
+/// Looks at `GESTURE_CUDA_LIB` / `GESTURE_CUDNN_LIB`, then `.venv-ort-cuda/.../nvidia/{cu13,cudnn}/lib`.
+#[cfg(feature = "ort-cuda")]
+fn preload_cuda_dylibs() {
+    use std::path::{Path, PathBuf};
+
+    let candidates_cuda = [
+        std::env::var_os("GESTURE_CUDA_LIB").map(PathBuf::from),
+        Some(PathBuf::from(".venv-ort-cuda/lib/python3.14/site-packages/nvidia/cu13/lib")),
+        Some(PathBuf::from(".venv-ort-cuda/lib/python3.12/site-packages/nvidia/cu13/lib")),
+        Some(PathBuf::from(".venv-ort-cuda/lib/python3.13/site-packages/nvidia/cu13/lib")),
+    ];
+    let candidates_cudnn = [
+        std::env::var_os("GESTURE_CUDNN_LIB").map(PathBuf::from),
+        Some(PathBuf::from(".venv-ort-cuda/lib/python3.14/site-packages/nvidia/cudnn/lib")),
+        Some(PathBuf::from(".venv-ort-cuda/lib/python3.12/site-packages/nvidia/cudnn/lib")),
+        Some(PathBuf::from(".venv-ort-cuda/lib/python3.13/site-packages/nvidia/cudnn/lib")),
+    ];
+
+    let cuda_root = candidates_cuda
+        .into_iter()
+        .flatten()
+        .find(|p| p.join("libcudart.so.13").is_file() || p.join("libcublasLt.so.13").is_file());
+    let cudnn_root = candidates_cudnn
+        .into_iter()
+        .flatten()
+        .find(|p| p.join("libcudnn.so.9").is_file());
+
+    match (cuda_root.as_deref(), cudnn_root.as_deref()) {
+        (None, None) => {
+            warn!(
+                "CUDA EP requested but no CUDA/cuDNN libs found. Run ./scripts/setup_ort_cuda_libs.sh \
+                 (or set GESTURE_CUDA_LIB / GESTURE_CUDNN_LIB). Falling back to CPU — expect ~60–80 ms @416."
+            );
+        }
+        (cuda, cudnn) => {
+            if let Err(e) = ort::ep::cuda::preload_dylibs(cuda.map(Path::new), cudnn.map(Path::new)) {
+                warn!(
+                    error = %e,
+                    cuda = ?cuda,
+                    cudnn = ?cudnn,
+                    "CUDA/cuDNN preload failed — CUDA EP will likely fall back to CPU"
+                );
+            } else {
+                info!(cuda = ?cuda, cudnn = ?cudnn, "preloaded CUDA/cuDNN dylibs for ORT");
+            }
+        }
     }
 }
 
@@ -105,14 +156,14 @@ impl OrtHandLandmarker {
     ) -> Result<Self, InferError> {
         let path = model_path.as_ref();
         let prefer_cuda = prefer_cuda_ep();
-        let mut env_builder = ort::init().with_name("gesture-os-yolo26");
         #[cfg(feature = "ort-cuda")]
         if prefer_cuda {
-            env_builder = env_builder.with_execution_providers([
-                ort::ep::CUDA::default().with_device_id(0).build(),
-            ]);
+            preload_cuda_dylibs();
         }
-        let env = env_builder
+        // Register CUDA EP once (session only). Registering on both env + session
+        // errors with "Provider CUDAExecutionProvider has already been registered."
+        let env = ort::init()
+            .with_name("gesture-os-yolo26")
             .build()
             .map_err(|e| InferError::Model(format!("ort env: {e}")))?;
 
