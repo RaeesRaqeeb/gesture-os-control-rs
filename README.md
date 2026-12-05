@@ -65,28 +65,54 @@ Override path: `export GESTURE_MODEL=models/best.onnx`.
 
 ## Run (Linux desktop)
 
+One-time setup (model + optional CUDA libs):
+
 ```bash
-./scripts/download_yolo26_hand_pose.sh   # once, if no fine-tune export yet
-
-export GESTURE_INFER=ort
-# export GESTURE_MODEL=models/best.onnx
-# export GESTURE_YOLO_IMGSZ=320
-# export GESTURE_PINCH_THRESHOLD=0.28
-
-cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
-  --screen 1920x1080 --camera 0 --arm
+./scripts/download_yolo26_hand_pose.sh   # if models/best.onnx missing
+./scripts/setup_ort_cuda_libs.sh         # only needed for GPU
+./deploy/install.sh                      # builds + Desktop icons
 ```
 
-**Live on Quadro T2000 (CUDA):**
+### Click to run (recommended)
+
+After `./deploy/install.sh`, double-click on the Desktop (Ctrl+C stops):
+
+| Icon | Script | Backend |
+|------|--------|---------|
+| **Gesture OS (CUDA)** | `./scripts/launch_session_cuda.sh` | GPU ORT |
+| **Gesture OS (CPU)** | `./scripts/launch_session_cpu.sh` | CPU ORT |
+
+If GNOME asks, choose **Allow Launching**.
+
+### Shell commands
+
+**CUDA (Quadro T2000 / GPU):**
 
 ```bash
 ./scripts/setup_ort_cuda_libs.sh   # once
 cargo build --release -p gesture-os-daemon --features ort-cuda
 ./scripts/run_session_cuda.sh --screen 1920x1080 --camera 0 --arm
+# or click-style wrapper:
+./scripts/launch_session_cuda.sh
 ```
 
-`run_session_cuda.sh` puts NVIDIA libs on `LD_LIBRARY_PATH` and preloads them into the Rust ORT session.  
-Without that, `ort-cuda` **silently falls back to CPU** (~70 ms @416).
+`run_session_cuda.sh` preloads CUDA/cuDNN. Without that, `ort-cuda` can **silently fall back to CPU**.
+
+**CPU only:**
+
+```bash
+cargo build --release -p gesture-os-daemon
+./scripts/run_session_cpu.sh --screen 1920x1080 --camera 0 --arm
+# or click-style wrapper:
+./scripts/launch_session_cpu.sh
+```
+
+Equivalent one-liner:
+
+```bash
+GESTURE_INFER=ort GESTURE_ORT_EP=cpu GESTURE_MODEL=models/best.onnx \
+  ./target/release/gesture-os-session --screen 1920x1080 --camera 0 --arm
+```
 
 **Offline bench (CPU vs GPU, no camera):**
 
@@ -124,17 +150,9 @@ Baseline for comparison: the Python lab ([Mouse-controller](https://github.com/R
 
 Offline ORT microbench (`best.onnx` @416): CPU p50 **36.5 ms** vs CUDA p50 **11.6 ms** (see table above).
 
-### Desktop launcher (recommended — no voice)
+### Desktop launchers (no voice)
 
-Clickable icon starts the CUDA session; **Ctrl+C** in the terminal stops it. The always-on mic/voice daemon is **not** enabled.
-
-```bash
-./deploy/install.sh
-# Then double-click “Gesture OS Control” on the Desktop
-# or: ./scripts/launch_session_desktop.sh
-```
-
-Needs `/dev/video*` and `/dev/uinput` access.
+`./deploy/install.sh` places **Gesture OS (CUDA)** and **Gesture OS (CPU)** on the Desktop. Always-on mic/voice is **not** enabled. Needs `/dev/video*` and `/dev/uinput`.
 
 ### Voice daemon (optional / opt-in)
 
@@ -194,11 +212,11 @@ cargo build -p gesture-os-daemon --release --bin gesture-probe
 cargo run -p gesture-os-daemon --bin gesture-os-session -- --dry-run --dry-frames 30
 ```
 
-## Install (desktop icon)
+## Install (desktop icons)
 
 ```bash
 ./deploy/install.sh
-# Double-click “Gesture OS Control” on the Desktop (Ctrl+C to stop)
+# Double-click “Gesture OS (CUDA)” or “Gesture OS (CPU)” (Ctrl+C to stop)
 ```
 
 ## License

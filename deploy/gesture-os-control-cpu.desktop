@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Gesture OS (CPU)
+GenericName=Hand gesture mouse (CPU)
+Comment=Start YOLO hand-gesture cursor control with CPU ORT
+Exec=PLACEHOLDER_ROOT/scripts/launch_session_cpu.sh
+Path=PLACEHOLDER_ROOT
+Icon=PLACEHOLDER_ROOT/deploy/icons/gesture-os-control.svg
+Terminal=true
+Categories=Utility;Accessibility;
+Keywords=gesture;mouse;hand;cpu;yolo;
+StartupNotify=true
