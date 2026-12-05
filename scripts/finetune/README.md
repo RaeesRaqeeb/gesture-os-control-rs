@@ -60,6 +60,20 @@ EPOCHS=80 IMGSZ=416 EXPORT_IMGSZ=320 DEVICE=0 BATCH=16 \
   ./scripts/finetune/train_yolo_hand.sh
 ```
 
+### 3b) Train on Kaggle GPU (optional)
+
+1. Collect + `mp_pseudo_label.py` on this laptop (needs camera / MediaPipe).
+2. Pack upload zip:
+
+```bash
+./scripts/finetune/pack_kaggle_dataset.sh
+# → personal_hands_kaggle.zip
+```
+
+3. Upload that zip as a **Kaggle Dataset**, create a **GPU** notebook, add the dataset as Input.
+4. Copy/paste or upload `scripts/finetune/kaggle_train_hand_pose.py` and run all cells.
+5. Download `yolo26_hand_pose_personal_416.onnx` (and 320) from `/kaggle/working` into `models/`.
+
 Outputs:
 
 - `models/yolo26_hand_pose_personal_320.onnx`
