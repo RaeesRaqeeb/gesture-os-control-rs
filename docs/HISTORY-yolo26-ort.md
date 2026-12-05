@@ -1,0 +1,40 @@
+# YOLO26 / ORT development history
+
+Engineering notes for the YOLO26 ONNX Runtime landmarker path: why it was added, what was measured, and what followed. For **how to use gestures**, see [`GESTURES.md`](GESTURES.md).
+
+## Summary
+
+| Topic | Outcome |
+|-------|---------|
+| Default landmarker | YOLO26s-pose ONNX via in-process ORT (`GESTURE_INFER=ort`) |
+| MediaPipe | Optional fallback / hybrid teacher for fine-tune labels |
+| Fine-tune | Distill on **4k+ labeled gesture frames** when tip accuracy needs it |
+| Weights in git | **Not shipped** — download or train locally (`models/README.md`) |
+
+## Latency (CPU ORT, typical laptop)
+
+| Export size | Approx. detect time | Approx. live FPS |
+|-------------|---------------------|------------------|
+| 640 | ~145–165 ms | ~5–7 |
+| 416 | ~40–65 ms | ~15–18 |
+| 320 | ~35–50 ms | ~18–22 |
+
+Camera grab is ~2 ms; almost all frame time is ORT inference. Fine-tuning improves landmark quality; it does not replace ORT with a faster architecture.
+
+## Fine-tune (4k+ gestures)
+
+When stock tips are weak, MediaPipe labels are distilled into YOLO (`scripts/finetune/`).  
+A large run used **4k+** labeled frames; exports are named like `yolo26_hand_pose_416_4k+_data.onnx`. Prefer that (or `best.onnx`) over stock for live use.
+
+Stills A/B @416 (stock vs fine-tune): similar ORT ms; higher detect rate / confidence on the fine-tuned export.
+
+## Gesture UX notes (engine)
+
+| Change | Reason |
+|--------|--------|
+| Pinch / OK require near tip-touch | Avoid firing while fingers are still approaching |
+| Open palm → app switcher only | Volume-on-palm fought OK / app-switch |
+| Index-only → tab swipe | Point + swipe tip for Ctrl+Tab family shortcuts |
+
+Full gesture table: [`GESTURES.md`](GESTURES.md).  
+Train pipeline: [`scripts/finetune/README.md`](../scripts/finetune/README.md).
