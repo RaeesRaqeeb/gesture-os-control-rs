@@ -425,19 +425,20 @@ impl TwoHandGestureEngine {
         pm: f64,
         pr: f64,
     ) -> String {
-        // Index curled + tip cluster on thumb → left click, but index tip must not
-        // be far away (rejects idle frames where only the middle tip collapses).
-        let index_pinch =
-            pi < thr || (pm < thr && !index && pi <= pm + 0.42);
+        // Left-click only when thumb≈index (near touch). The middle-collapse
+        // quirk still helps YOLO, but index tip must also be close — otherwise
+        // approach frames (pi≈0.4–0.7) fire clicks before tips meet.
+        let index_pinch = pi < thr
+            || (pm < thr && !index && pi < thr * 1.25 && pi <= pm + 0.22);
         // True middle-pinch right-click: index stays extended, middle closer than index.
         let right_click =
             pm < thr * 1.05 && index && !middle && pi > pm + 0.08;
         let middle_click = pr < thr && index && !ring && pi > thr && pm > thr * 0.85;
 
-        // Tighter release than MediaPipe — sticky pinch made clicks feel laggy.
+        // Release a little above enter so a firm pinch doesn't chatter.
         let yolo_rel = thr * (self.config.release_factor * 0.92).max(1.05);
         if self.right_pose == "pinch"
-            && (pi <= yolo_rel || (pm <= yolo_rel && !index && pi <= pm + 0.50))
+            && (pi <= yolo_rel || (pm <= yolo_rel && !index && pi < thr * 1.35))
         {
             return "pinch".into();
         }
@@ -1216,18 +1217,26 @@ mod tests {
     fn yolo_quirk_maps_collapsed_middle_tip_to_left_click() {
         use crate::features::HandFeatures;
         let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
-        eng.config.pinch_threshold = 0.40;
+        eng.config.pinch_threshold = 0.28;
         eng.set_yolo_pinch_quirk(true);
         let lm = synth_hand(HandLabel::Right, true).landmarks_px;
-        // Numbers from the user's live tick while intending thumb+index.
+        // Near-touch: index tip close even if middle also collapses (YOLO).
         let feat = HandFeatures {
             palm_scale: 80.0,
-            pinch_index: 0.723,
-            pinch_middle: 0.355,
+            pinch_index: 0.30,
+            pinch_middle: 0.24,
             index_reach: 1.0,
             fingers: [false, false, true, true, false], // index curled
         };
         assert_eq!(eng.debug_classify_right(&feat, &lm), "pinch");
+        // Approach / mid-air (user complaint) — must NOT left-click.
+        let approach = HandFeatures {
+            pinch_index: 0.45,
+            pinch_middle: 0.70,
+            fingers: [true, true, false, false, false],
+            ..feat
+        };
+        assert_ne!(eng.debug_classify_right(&approach, &lm), "pinch");
         // Idle-ish collapse with index tip still far → must NOT left-click.
         let spurious = HandFeatures {
             pinch_index: 0.86,
@@ -1239,7 +1248,7 @@ mod tests {
         // True right-click: index extended, middle curled onto thumb.
         let right = HandFeatures {
             pinch_index: 0.85,
-            pinch_middle: 0.30,
+            pinch_middle: 0.24,
             fingers: [true, true, false, false, false],
             ..feat
         };
@@ -1250,7 +1259,7 @@ mod tests {
     fn pinch_then_hand_lost_emits_click() {
         let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
         eng.update_config_dual(0.28, 2.5);
-        eng.config.pinch_threshold = 0.40;
+        eng.config.pinch_threshold = 0.28;
         let mut pinched = synth_hand(HandLabel::Right, true);
         let cx = 900.0;
         let cy = 360.0;

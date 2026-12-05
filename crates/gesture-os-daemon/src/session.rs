@@ -342,11 +342,13 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let mut engine = TwoHandGestureEngine::new(screen, None);
         engine.update_config_dual(0.28, 2.5);
         if matches!(backend, InferBackend::Ort) {
-            // Pure YOLO: tips are noisier than MediaPipe.
+            // Require thumb+index nearly touching. 0.40 fired mid-approach
+            // (logs: click ~0.41 while true contact ~0.18–0.27). Override:
+            //   GESTURE_PINCH_THRESHOLD=0.22  (stricter) or 0.35 (looser)
             let pinch = std::env::var("GESTURE_PINCH_THRESHOLD")
                 .ok()
                 .and_then(|s| s.parse().ok())
-                .unwrap_or(0.40);
+                .unwrap_or(0.28);
             engine.config.pinch_threshold = pinch;
             // 2.5s hold made drag-select feel broken; YOLO needs a short clutch.
             engine.config.hold_time = std::env::var("GESTURE_HOLD_TIME")
@@ -361,7 +363,7 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 hold_time = engine.config.hold_time,
                 role_min_score = role_min,
                 yolo_pinch_quirk = true,
-                "YOLO/ORT gesture thresholds loosened vs MediaPipe defaults"
+                "YOLO/ORT pinch requires near tip-touch (override GESTURE_PINCH_THRESHOLD)"
             );
         } else if matches!(backend, InferBackend::Hybrid) {
             // Hybrid: MediaPipe owns all gesture landmarks; YOLO only moves the palm.
