@@ -1,6 +1,7 @@
 //! YOLO26 hand-pose ONNX Runtime backend (NMS-free end-to-end head).
 //!
 //! Expected model (e.g. `models/yolo26_hand_pose_fp16.onnx` from
+//! [vbalab/YOLO26s-pose-hands](https://github.com/vbalab/YOLO26s-pose-hands) /
 //! [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection)):
 //! - input `images`: NCHW float32 `[1, 3, S, S]` RGB normalized 0..1 (S typically 640)
 //! - output `output0`: `[1, 300, 69]` rows of

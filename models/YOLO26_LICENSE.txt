@@ -1,5 +1,6 @@
 Model file: yolo26_hand_pose_fp16.onnx
-Upstream: https://huggingface.co/poptoz/yolo26-hand-pose-face-detection
+Community hand fine-tune (GitHub): https://github.com/vbalab/YOLO26s-pose-hands
+Hugging Face weights (download script): https://huggingface.co/poptoz/yolo26-hand-pose-face-detection
 Base: Ultralytics YOLO26s-pose — AGPL-3.0 (https://www.ultralytics.com/license)
           or Ultralytics Enterprise License for closed-source use.
 Hand keypoints dataset: Ultralytics Hand Keypoints (MediaPipe-generated labels).
