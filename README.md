@@ -99,6 +99,13 @@ Needs `/dev/video*` and `/dev/uinput` access for the live session.
 
 On **GNOME Wayland**, absolute uinput mice are often ignored (device shows up as a joystick). The session auto-selects **relative** pointer deltas (`GESTURE_POINTER=rel`). Force absolute only on X11 with `GESTURE_POINTER=abs`.
 
+**Pointer feel** (less hand travel → full screen):
+
+```bash
+export GESTURE_ROI_MARGIN=0.08      # default 0.10; smaller = reach edges sooner
+export GESTURE_POINTER_GAIN=1.6     # default 1.45; higher = more cursor travel per hand move
+```
+
 ### Backends
 
 | Backend | Env | Notes |

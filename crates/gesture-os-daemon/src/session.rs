@@ -375,7 +375,30 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         };
         let mut roles = RoleAssigner::new(role_min, edge, 3);
         let mut engine = TwoHandGestureEngine::new(screen, None);
-        engine.update_config_dual(0.28, 2.5);
+        // Smaller ROI margin ⇒ less arm travel to reach screen edges.
+        // Was 0.28 (only centre ~44% of frame); default 0.10 (~80% usable).
+        let roi_margin = std::env::var("GESTURE_ROI_MARGIN")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0.10_f64)
+            .clamp(0.0, 0.40);
+        let hold_default = if matches!(backend, InferBackend::Ort) {
+            0.35
+        } else {
+            2.5
+        };
+        engine.update_config_dual(roi_margin, hold_default);
+        let pointer_gain = std::env::var("GESTURE_POINTER_GAIN")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(1.45_f64)
+            .clamp(0.5, 3.0);
+        engine.config.pointer_gain = pointer_gain;
+        info!(
+            roi_margin,
+            pointer_gain,
+            "pointer mapping (lower margin / higher gain = less hand travel)"
+        );
         if matches!(backend, InferBackend::Ort) {
             // Require thumb+index nearly touching. 0.40 fired mid-approach
             // (logs: click ~0.41 while true contact ~0.18–0.27). Override:
