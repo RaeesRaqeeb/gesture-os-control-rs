@@ -22,13 +22,37 @@ from pathlib import Path
 
 import cv2
 
+# Priority poses first (weak spots from probe). Appends into raw/images/ —
+# never deletes previous captures.
 POSES = [
+    # --- focus set for next fine-tune round ---
+    (
+        "right_middle",
+        "RIGHT-CLICK: INDEX tip UP/away, thumb+MIDDLE touching (not index!)",
+    ),
+    (
+        "right_pinch",
+        "LEFT-CLICK: pinch thumb + INDEX (middle not on thumb)",
+    ),
+    (
+        "right_release",
+        "RIGHT open after pinch (click release / end drag)",
+    ),
+    (
+        "left_ok",
+        "LEFT OK: thumb+index ring, middle+ring+pinky UP",
+    ),
+    (
+        "left_open",
+        "LEFT open flat palm (app switch) — tips far apart",
+    ),
+    (
+        "left_index",
+        "LEFT index ONLY pointed up (tabs/workspace)",
+    ),
+    # --- keep coverage ---
     ("right_open", "RIGHT hand open, fingers spread (pointer idle)"),
-    ("right_pinch", "RIGHT: pinch thumb + INDEX (left-click)"),
-    ("right_middle", "RIGHT: pinch thumb + MIDDLE (right-click)"),
     ("right_scroll", "RIGHT: index + middle up, ring+pinky down (scroll)"),
-    ("left_ok", "LEFT hand OK sign (thumb+index ring, others up)"),
-    ("left_open", "LEFT hand open flat"),
     ("left_fist", "LEFT fist"),
     ("left_peace", "LEFT peace (index+middle)"),
     ("both", "BOTH hands visible (right open + left OK)"),

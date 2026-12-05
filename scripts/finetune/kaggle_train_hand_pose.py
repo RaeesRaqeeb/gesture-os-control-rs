@@ -100,24 +100,18 @@ def find_data_dir() -> Path:
 
 
 def find_base_ckpt() -> Path:
-    names = (
-        "yolo26_hand_pose.pt",
-        "yolo26_hand_pose_personal.pt",  # fallback: continue from prior personal
+    """Prefer previous personal.pt (continue fine-tune); else base hand weights."""
+    personal = list(INPUT_ROOT.rglob("yolo26_hand_pose_personal.pt"))
+    if personal:
+        print("continuing from personal checkpoint:", personal[0])
+        return personal[0]
+    base = list(INPUT_ROOT.rglob("yolo26_hand_pose.pt"))
+    if base:
+        return base[0]
+    list_inputs()
+    raise FileNotFoundError(
+        "No yolo26_hand_pose.pt / yolo26_hand_pose_personal.pt under /kaggle/input"
     )
-    hits: list[Path] = []
-    for name in names:
-        hits.extend(INPUT_ROOT.rglob(name))
-    if not hits:
-        list_inputs()
-        raise FileNotFoundError(
-            "No yolo26_hand_pose.pt under /kaggle/input "
-            "(expected models/checkpoints/yolo26_hand_pose.pt)"
-        )
-    # Prefer the non-personal base weights
-    for h in hits:
-        if h.name == "yolo26_hand_pose.pt":
-            return h
-    return hits[0]
 
 
 list_inputs()

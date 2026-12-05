@@ -1,97 +1,119 @@
-# Personal YOLO hand-pose fine-tune (MediaPipe distill)
+# Personal YOLO hand-pose fine-tune pipeline
 
-Goal: teach YOLO **your** hands/camera so `GESTURE_INFER=ort` gets MediaPipe-like
-fingertips at YOLO speed. We do **not** fine-tune MediaPipe itself.
+Teach YOLO **your** hands/camera. MediaPipe only writes labels; we do **not** fine-tune MediaPipe.
 
-## Pipeline
+## Data layout (append-safe)
 
 ```text
-webcam frames  →  MediaPipe pseudo-labels  →  YOLO train  →  ONNX  →  session
+data/personal_hands/
+  raw/images/          ← all captures (APPEND ONLY — never deleted by pipeline)
+  dataset/             ← rebuilt from ALL raw on each `label` run
+  hand_keypoints.yaml
+models/checkpoints/
+  yolo26_hand_pose.pt            ← base
+  yolo26_hand_pose_personal.pt   ← your fine-tune (continued each round)
+models/
+  yolo26_hand_pose_personal_416.onnx
+  best.onnx                      ← copy of latest 416 for easy testing
 ```
 
-### 0) One-time deps
+`collect` only **adds** JPEGs. `label` rebuilds `dataset/` from the full `raw/` tree (old + new).
+
+## One-command driver
 
 ```bash
 cd /home/raqeeb/gesture-os-control-rs
-
-# MediaPipe (labeling + collect uses OpenCV from this venv or system)
-# Lab venv already has mediapipe:
-#   /home/raqeeb/Mouse controller/.venv/bin/python
-
-# Ultralytics for train/export
-uv venv .venv-yolo
-.venv-yolo/bin/python -m pip install -U ultralytics onnx onnxslim opencv-python-headless
-./scripts/download_yolo26_hand_pose.sh   # ensures models/checkpoints/yolo26_hand_pose.pt
+./scripts/finetune/pipeline.sh status
 ```
 
-### 1) Collect (~200–500 frames recommended)
+### 1) Collect more frames (keep old ones)
 
-Hold each prompted pose; press **SPACE** to save. Cover angles/distances/lighting.
+Focus: clean **right-click** (index tip UP, thumb+middle), pinch, pinch-release, left OK, open palm, left index.
 
 ```bash
-"/home/raqeeb/Mouse controller/.venv/bin/python" \
-  scripts/finetune/collect_hand_frames.py --camera 0
+./scripts/finetune/pipeline.sh collect
+# SPACE=save  n=next pose  q=quit
+# Aim: ≥40–80 new frames per weak pose (right_middle, right_release, left_index, …)
 ```
 
-Writes `data/personal_hands/raw/images/`.
-
-### 2) Pseudo-label with MediaPipe
+### 2) Pseudo-label everything (old + new)
 
 ```bash
-"/home/raqeeb/Mouse controller/.venv/bin/python" \
-  scripts/finetune/mp_pseudo_label.py
+./scripts/finetune/pipeline.sh label
 ```
 
-Writes `data/personal_hands/dataset/` + `data/personal_hands/hand_keypoints.yaml`.
+Uses MediaPipe from `MP_PY` (default: Mouse-controller venv). Backs up previous `dataset/` first.
 
-### 3) Train + export ONNX
-
-CPU (slow, overnight OK):
+### 3a) Train on this laptop (you have Quadro T2000)
 
 ```bash
-EPOCHS=50 IMGSZ=416 EXPORT_IMGSZ=320 DEVICE=cpu \
-  ./scripts/finetune/train_yolo_hand.sh
+./scripts/finetune/pipeline.sh train
+# or: ./scripts/finetune/pipeline.sh all-local   # label + train
 ```
 
-If you have an NVIDIA GPU:
+Defaults: `DEVICE=0`, `EPOCHS=80`, `IMGSZ=416`, continues from `yolo26_hand_pose_personal.pt` when present.
+
+Overrides:
 
 ```bash
-EPOCHS=80 IMGSZ=416 EXPORT_IMGSZ=320 DEVICE=0 BATCH=16 \
-  ./scripts/finetune/train_yolo_hand.sh
+EPOCHS=100 BATCH=4 CONTINUE=1 ./scripts/finetune/pipeline.sh train
+CONTINUE=0 ./scripts/finetune/pipeline.sh train   # restart from base poptoz weights
 ```
 
-### 3b) Train on Kaggle GPU (optional)
-
-1. Collect + `mp_pseudo_label.py` on this laptop (needs camera / MediaPipe).
-2. Pack upload zip:
+### 3b) Or train on Kaggle GPU
 
 ```bash
-./scripts/finetune/pack_kaggle_dataset.sh
-# → personal_hands_kaggle.zip
+./scripts/finetune/pipeline.sh pack
+# → personal_hands_kaggle.zip  (dataset + base.pt + personal.pt)
 ```
 
-3. Upload that zip as a **Kaggle Dataset**, create a **GPU** notebook, add the dataset as Input.
-4. Copy/paste or upload `scripts/finetune/kaggle_train_hand_pose.py` and run all cells.
-5. Download `yolo26_hand_pose_personal_416.onnx` (and 320) from `/kaggle/working` into `models/`.
+1. Upload zip as a Kaggle Dataset  
+2. GPU notebook + Add data  
+3. Run `scripts/finetune/kaggle_train_hand_pose.py`  
+4. Download `yolo26_hand_pose_personal_416.onnx` → `models/` (and copy to `best.onnx`)
 
-Outputs:
+```bash
+./scripts/finetune/pipeline.sh all-kaggle   # label + pack
+```
 
-- `models/yolo26_hand_pose_personal_320.onnx`
-- `models/yolo26_hand_pose_personal_416.onnx`
-- `models/checkpoints/yolo26_hand_pose_personal.pt`
-
-### 4) Run session on the personal model
+### 4) Test live
 
 ```bash
 . "$HOME/.cargo/env"
 export GESTURE_INFER=ort
-export GESTURE_MODEL=/home/raqeeb/gesture-os-control-rs/models/yolo26_hand_pose_personal_320.onnx
-cargo run -p gesture-os-daemon --bin gesture-os-session --release -- --arm
+export GESTURE_MODEL=models/best.onnx
+cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
+  --screen 1920x1080 --camera 0 --arm
 ```
 
-## Tips
+Probe stills after train:
 
-- Prefer **many short clips** of pinch / OK / peace over random waving.
-- If OK still weak, collect more `left_ok` frames and re-run steps 2–4.
-- Start from `models/checkpoints/yolo26_hand_pose.pt` (poptoz hand weights), not raw body pose.
-- AGPL applies to Ultralytics YOLO weights — see `models/YOLO26_LICENSE.txt`.
+```bash
+./scripts/debug/run_probe.sh image \
+  data/personal_hands/raw/images/right_middle_*.jpg \
+  --model models/best.onnx --out-dir probe-out/after-train
+```
+
+## Decision: laptop vs Kaggle
+
+| Machine | Command |
+|---------|---------|
+| NVIDIA GPU present (this laptop: Quadro T2000) | `pipeline.sh train` / `all-local` |
+| No GPU / want faster A100/T4 | `pipeline.sh pack` → Kaggle |
+
+CPU train is blocked unless `FORCE_CPU=1` (very slow).
+
+## Deps (one-time)
+
+```bash
+# Capture + MediaPipe labels
+#   /home/raqeeb/Mouse controller/.venv  (mediapipe + opencv)
+
+# Train/export
+uv venv .venv-yolo
+.venv-yolo/bin/python -m ensurepip --upgrade   # if pip missing
+.venv-yolo/bin/python -m pip install -U ultralytics onnx onnxslim opencv-python-headless
+./scripts/download_yolo26_hand_pose.sh
+```
+
+AGPL applies to Ultralytics YOLO weights — see `models/YOLO26_LICENSE.txt`.

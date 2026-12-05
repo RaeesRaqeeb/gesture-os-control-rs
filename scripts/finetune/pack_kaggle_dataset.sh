@@ -15,6 +15,11 @@ CKPT="$ROOT/models/checkpoints/yolo26_hand_pose.pt"
 mkdir -p "$STAGE/personal_hands"
 cp -a "$DATA" "$STAGE/personal_hands/dataset"
 cp -a "$CKPT" "$STAGE/personal_hands/yolo26_hand_pose.pt"
+# Continue fine-tune on Kaggle from previous personal weights when present.
+PERSONAL="$ROOT/models/checkpoints/yolo26_hand_pose_personal.pt"
+if [[ -f "$PERSONAL" ]]; then
+  cp -a "$PERSONAL" "$STAGE/personal_hands/yolo26_hand_pose_personal.pt"
+fi
 
 # Drop absolute-path yaml; Kaggle notebook regenerates it.
 rm -f "$STAGE/personal_hands/hand_keypoints.yaml"

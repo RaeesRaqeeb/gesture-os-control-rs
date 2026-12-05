@@ -29,19 +29,42 @@ else
   exit 1
 fi
 
-# Prefer local hand-finetuned checkpoint; else YOLO26n-pose (will learn hands from data).
-CKPT="$ROOT/models/checkpoints/yolo26_hand_pose.pt"
-if [[ ! -f "$CKPT" ]]; then
-  echo "==> local checkpoint missing; downloading poptoz hand-pose .pt"
-  ./scripts/download_yolo26_hand_pose.sh
+# CONTINUE=1 (default if personal.pt exists): keep fine-tuning previous personal weights.
+# CONTINUE=0: start from base poptoz hand checkpoint again.
+PERSONAL_CKPT="$ROOT/models/checkpoints/yolo26_hand_pose_personal.pt"
+BASE_CKPT="$ROOT/models/checkpoints/yolo26_hand_pose.pt"
+CONTINUE="${CONTINUE:-auto}"
+
+if [[ "$CONTINUE" == "auto" ]]; then
+  if [[ -f "$PERSONAL_CKPT" ]]; then CONTINUE=1; else CONTINUE=0; fi
 fi
-if [[ ! -f "$CKPT" ]]; then
-  CKPT="yolo26n-pose.pt"
-  echo "==> falling back to $CKPT (downloaded by ultralytics on first use)"
+
+if [[ "$CONTINUE" == "1" && -f "$PERSONAL_CKPT" ]]; then
+  CKPT="$PERSONAL_CKPT"
+  echo "==> continuing from previous personal weights: $CKPT"
+else
+  CKPT="$BASE_CKPT"
+  if [[ ! -f "$CKPT" ]]; then
+    echo "==> base checkpoint missing; downloading poptoz hand-pose .pt"
+    ./scripts/download_yolo26_hand_pose.sh
+  fi
+  if [[ ! -f "$CKPT" ]]; then
+    CKPT="yolo26n-pose.pt"
+    echo "==> falling back to $CKPT (downloaded by ultralytics on first use)"
+  fi
+  echo "==> training from base: $CKPT"
+fi
+
+if [[ "${DEVICE}" == "auto" ]]; then
+  if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+    DEVICE=0
+  else
+    DEVICE=cpu
+  fi
 fi
 
 RUN_DIR="$ROOT/runs/pose/$NAME"
-echo "==> train: data=$DATA_YAML epochs=$EPOCHS imgsz=$IMGSZ device=$DEVICE"
+echo "==> train: data=$DATA_YAML epochs=$EPOCHS imgsz=$IMGSZ batch=$BATCH device=$DEVICE ckpt=$CKPT"
 "$PY" - <<PY
 from ultralytics import YOLO
 from pathlib import Path
