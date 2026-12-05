@@ -224,8 +224,8 @@ def main():
     )
     ap.add_argument(
         "--new",
-        default="models/best.onnx",
-        help="Current ONNX (default: models/best.onnx)",
+        default="models/yolo26_hand_pose_416_4k+_data.onnx",
+        help="Current / personal ONNX (default: 416_4k+_data)",
     )
     ap.add_argument(
         "--images",

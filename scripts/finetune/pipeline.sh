@@ -6,7 +6,7 @@
 #   data/personal_hands/dataset/        ← rebuilt from ALL raw each label run
 #   data/personal_hands/hand_keypoints.yaml
 #   models/checkpoints/yolo26_hand_pose_personal.pt
-#   models/yolo26_hand_pose_personal_{320,416}.onnx
+#   models/yolo26_hand_pose_{320,416}_4k+_data.onnx  (or personal_*.onnx / best.onnx)
 #
 # Usage:
 #   ./scripts/finetune/pipeline.sh collect     # webcam capture (adds frames)
@@ -16,11 +16,24 @@
 #   ./scripts/finetune/pipeline.sh all-local   # label + train (after collect)
 #   ./scripts/finetune/pipeline.sh all-kaggle  # label + pack (train on Kaggle)
 #   ./scripts/finetune/pipeline.sh status
+#
+# Set MP_PY to a Python that has mediapipe + opencv (required for collect/label).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$ROOT"
 
-MP_PY="${MP_PY:-/home/raqeeb/Mouse controller/.venv/bin/python}"
+if [[ -z "${MP_PY:-}" ]]; then
+  for cand in \
+    "$ROOT/.venv-yolo/bin/python" \
+    "$ROOT/.venv/bin/python" \
+    "$(command -v python3 || true)"; do
+    if [[ -n "$cand" && -x "$cand" ]] && "$cand" -c 'import mediapipe' 2>/dev/null; then
+      MP_PY="$cand"
+      break
+    fi
+  done
+fi
+MP_PY="${MP_PY:-python3}"
 YOLO_PY="${YOLO_PY:-$ROOT/.venv-yolo/bin/python}"
 RAW="$ROOT/data/personal_hands/raw/images"
 DATA="$ROOT/data/personal_hands/dataset"
@@ -54,8 +67,11 @@ cmd_status() {
     echo "(none — use Kaggle pack)"
   fi
   echo "personal.pt: $( [[ -f models/checkpoints/yolo26_hand_pose_personal.pt ]] && echo yes || echo no )"
+  echo "416_4k+_data.onnx: $( [[ -f models/yolo26_hand_pose_416_4k+_data.onnx ]] && echo yes || echo no )"
+  echo "320_4k+_data.onnx: $( [[ -f models/yolo26_hand_pose_320_4k+_data.onnx ]] && echo yes || echo no )"
   echo "personal_416.onnx: $( [[ -f models/yolo26_hand_pose_personal_416.onnx ]] && echo yes || echo no )"
   echo "best.onnx: $( [[ -f models/best.onnx ]] && echo yes || echo no )"
+  echo "MP_PY: $MP_PY"
 }
 
 cmd_collect() {
@@ -116,10 +132,15 @@ cmd_train() {
   DEVICE="$DEV" EPOCHS="$EPOCHS" IMGSZ="$IMGSZ" EXPORT_IMGSZ="$EXPORT_IMGSZ" \
     BATCH="$BATCH" CONTINUE="${CONTINUE:-auto}" \
     ./scripts/finetune/train_yolo_hand.sh
-  # Convenience copy for session testing
+  # Convenience copies for session testing (4k+ naming + best.onnx)
   if [[ -f models/yolo26_hand_pose_personal_416.onnx ]]; then
+    cp -f models/yolo26_hand_pose_personal_416.onnx models/yolo26_hand_pose_416_4k+_data.onnx
+    cp -f models/yolo26_hand_pose_personal_416.onnx models/best_4k+_data.onnx
     cp -f models/yolo26_hand_pose_personal_416.onnx models/best.onnx
-    echo "==> updated models/best.onnx ← personal_416"
+    echo "==> updated best.onnx / *_4k+_data.onnx ← personal_416"
+  fi
+  if [[ -f models/yolo26_hand_pose_personal_320.onnx ]]; then
+    cp -f models/yolo26_hand_pose_personal_320.onnx models/yolo26_hand_pose_320_4k+_data.onnx
   fi
   echo "Test:"
   echo "  export GESTURE_INFER=ort GESTURE_MODEL=models/best.onnx"

@@ -137,8 +137,15 @@ ORT speed next steps: smaller imgsz (320), thread tune, future CUDA EP — see s
 
 ## Not in git (local artifacts)
 
-Ignored by design: `models/*.onnx`, `models/checkpoints/`, `data/personal_hands/`, `runs/`, `*.zip`, `graphify-out/`.  
-Keep ONNX/pt backups dated when replacing `best.onnx`.
+**No weight blobs were pushed to GitHub.** The remote `models/` tree only has README + license text.
+
+Ignored by design: `models/*.onnx`, `models/*.task`, `models/checkpoints/`, `data/personal_hands/`, `runs/`, `*.zip`, `graphify-out/`.
+
+Recommended local naming after the ~4k+ personal distill:
+
+- `models/yolo26_hand_pose_416_4k+_data.onnx` (quality)
+- `models/yolo26_hand_pose_320_4k+_data.onnx` (speed)
+- `models/best.onnx` ← copy of the preferred 416 export
 
 ## License note
 

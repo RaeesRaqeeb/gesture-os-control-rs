@@ -1,26 +1,23 @@
 # Layered debug probes (model / engine / OS)
 
-Split Gesture OS Control into three layers so you can see **where** quality or lag comes from.
+Isolate whether a gesture failure comes from landmarks, pose math, or OS inject.
 
 | Layer | What | Tool |
 |-------|------|------|
 | **A – Model** | 21 landmarks + detect ms | `gesture-probe image`, `compare_mp_yolo.py` |
-| **B – Engine** | pose math (ok/pinch/…) + engine ms | same `image` command + `engine-synthetic` |
+| **B – Engine** | Pose labels (ok / pinch / …) + engine ms | same `image` command + `engine-synthetic` |
 | **C – OS** | uinput inject ms | `gesture-probe smoke-uinput` |
 
-Live ticks already print `ms_grab / ms_detect / ms_engine / ms_uinput`. These tools isolate each stage offline.
+Live sessions already print `ms_grab / ms_detect / ms_engine / ms_uinput`.
 
-## 0) Build
+## Build
 
 ```bash
-cd /home/raqeeb/gesture-os-control-rs
-. "$HOME/.cargo/env"
 cargo build -p gesture-os-daemon --release --bin gesture-probe
+# or: ./scripts/debug/run_probe.sh …  (builds if needed)
 ```
 
 ## 1) Still images → landmarks + poses (A+B)
-
-Pick “perfect” photos of OK / pinch / open palm / index-point:
 
 ```bash
 ./scripts/debug/run_probe.sh image \
@@ -29,71 +26,58 @@ Pick “perfect” photos of OK / pinch / open palm / index-point:
   --out-dir probe-out/yolo
 ```
 
-For each image you get:
-- `*_overlay.png` — skeleton drawn on the photo  
-- console line with `left_pose` / `right_pose`, `ms_detect`, `ms_engine`  
-- `probe-out/.../summary.json`
+Per image:
 
-**Read it:** if tips look wrong on a clear photo → collect more + retrain.  
-If tips look good but `left_pose` is wrong → engine thresholds.  
-`ms_engine` should be ≪ `ms_detect` (usually &lt;1 ms).
+- `*_overlay.png` — skeleton overlay  
+- console: `left_pose` / `right_pose`, `ms_detect`, `ms_engine`  
+- `summary.json` under the out dir  
 
-## 2) MediaPipe vs YOLO side-by-side (A)
+Interpretation: bad tips on a clear photo → more data / retrain. Good tips but wrong pose → engine thresholds. `ms_engine` should be ≪ `ms_detect`.
+
+## 2) MediaPipe vs YOLO (A)
 
 ```bash
-# onnxruntime: .venv-yolo ; mediapipe: Mouse-controller venv — or one venv with both
-.venv-yolo/bin/python -m pip install -q mediapipe opencv-python-headless  # if needed
+# Needs onnxruntime (+ mediapipe unless --no-mp)
 .venv-yolo/bin/python scripts/debug/compare_mp_yolo.py \
   --yolo models/best.onnx \
   --mp-task models/hand_landmarker.task \
-  --images data/personal_hands/raw/images/left_ok_20261205_163016_00014.jpg \
+  --images path/to/frame.jpg \
   --out-dir probe-out/compare
 ```
 
-YOLO-only (no MediaPipe): add `--no-mp`.
+YOLO-only: add `--no-mp`.
 
-## 2b) Old ONNX vs new ONNX (speed + detect)
+## 2b) Old ONNX vs new ONNX
 
-Same stills through both models — mean/p50/p95 ORT ms, detect rate, score:
+Same stills through two models — detect rate, score, ORT ms:
 
 ```bash
-# Fair @416: stock baseline vs latest personal (best.onnx)
 ./scripts/debug/bench_models.sh \
   models/yolo26_hand_pose_416.onnx \
-  models/best.onnx
-
-# Or previous personal@320 vs new@416 (speed not apples-to-apples)
-./scripts/debug/bench_models.sh \
-  models/yolo26_hand_pose_personal_320.onnx \
-  models/best.onnx
+  models/yolo26_hand_pose_416_4k+_data.onnx
 ```
 
-JSON report: `probe-out/bench_models.json`.  
-Note: copying a new train over `best.onnx` overwrites the previous personal 416 — keep a dated copy next time (`models/best_YYYYMMDD.onnx`).
+Report: `probe-out/bench_models.json`.  
+Keep dated copies when replacing `best.onnx` so A/B remains possible.
 
-## 3) Engine only, no model (B)
+## 3) Engine only (B)
 
 ```bash
 ./target/release/gesture-probe engine-synthetic --frames 200
 ```
 
-Times pure Rust classify/route with a synthetic open right hand (mock input).
-
 ## 4) OS / uinput only (C)
 
 ```bash
-# mouse only
 ./target/release/gesture-probe smoke-uinput --screen 1920x1080
-
-# include launcher / app-switch keys (will affect the desktop)
 ./target/release/gesture-probe smoke-uinput --screen 1920x1080 --system
 ```
 
-If this is slow or fails, fix `/dev/uinput` permissions — not the model.
+Failures here are device permissions, not the landmarker.
 
 ## Suggested loop
 
 1. `compare_mp_yolo.py` on failing gestures → tip quality  
-2. `gesture-probe image` → pose labels + `ms_detect` vs `ms_engine`  
+2. `gesture-probe image` → pose labels + timing  
 3. `smoke-uinput` → confirm OS path  
-4. Retrain only when still images show bad landmarks  
+4. Retrain only when stills show bad landmarks  

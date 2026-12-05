@@ -1,76 +1,84 @@
-# Personal YOLO hand-pose fine-tune pipeline
+# Personal YOLO hand-pose fine-tune
 
-Teach YOLO **your** hands/camera. MediaPipe only writes labels; we do **not** fine-tune MediaPipe.
+Improve YOLO tip accuracy for a specific camera and hands by distilling **MediaPipe labels → YOLO**. MediaPipe is used only as a teacher; it is not fine-tuned.
 
-## Data layout (append-safe)
+Weights stay **local** (gitignored). After export, place ONNX files under `models/`.
+
+## Layout (append-safe)
 
 ```text
 data/personal_hands/
-  raw/images/          ← all captures (APPEND ONLY — never deleted by pipeline)
-  dataset/             ← rebuilt from ALL raw on each `label` run
+  raw/images/          # all captures (APPEND ONLY — pipeline never deletes these)
+  dataset/             # rebuilt from ALL raw on each `label` run
   hand_keypoints.yaml
 models/checkpoints/
-  yolo26_hand_pose.pt            ← base
-  yolo26_hand_pose_personal.pt   ← your fine-tune (continued each round)
+  yolo26_hand_pose.pt             # stock base (from download script)
+  yolo26_hand_pose_personal.pt    # continued fine-tune checkpoint
 models/
-  yolo26_hand_pose_personal_416.onnx
-  best.onnx                      ← copy of latest 416 for easy testing
+  yolo26_hand_pose_416_4k+_data.onnx   # example: personal @416 after ~4k+ frames
+  yolo26_hand_pose_320_4k+_data.onnx   # same distill @320
+  best.onnx                            # copy of the preferred 416 export
 ```
 
-`collect` only **adds** JPEGs. `label` rebuilds `dataset/` from the full `raw/` tree (old + new).
+`collect` only adds JPEGs. `label` rebuilds `dataset/` from the full `raw/` tree.
 
-## One-command driver
+## Driver
 
 ```bash
-cd /home/raqeeb/gesture-os-control-rs
 ./scripts/finetune/pipeline.sh status
 ```
 
-### 1) Collect more frames (keep old ones)
+### 1) Collect frames
 
-Focus: clean **right-click** (index tip UP, thumb+middle), pinch, pinch-release, left OK, open palm, left index.
+Focus weak poses (e.g. right-click = index tip up + thumb–middle, pinch, release, left OK, open palm, left index-point):
 
 ```bash
 ./scripts/finetune/pipeline.sh collect
 # SPACE=save  n=next pose  q=quit
-# Aim: ≥40–80 new frames per weak pose (right_middle, right_release, left_index, …)
+# Aim for dozens of clean frames per weak pose
 ```
 
-### 2) Pseudo-label everything (old + new)
+### 2) Pseudo-label (old + new)
 
 ```bash
 ./scripts/finetune/pipeline.sh label
 ```
 
-Uses MediaPipe from `MP_PY` (default: Mouse-controller venv). Backs up previous `dataset/` first.
+Uses MediaPipe from `MP_PY` (override to any venv with `mediapipe` + OpenCV). Previous `dataset/` is backed up first.
 
-### 3a) Train on this laptop (you have Quadro T2000)
+### 3a) Train locally (NVIDIA GPU)
 
 ```bash
 ./scripts/finetune/pipeline.sh train
-# or: ./scripts/finetune/pipeline.sh all-local   # label + train
+# or after collect: ./scripts/finetune/pipeline.sh all-local
 ```
 
 Defaults: `DEVICE=0`, `EPOCHS=80`, `IMGSZ=416`, continues from `yolo26_hand_pose_personal.pt` when present.
 
-Overrides:
-
 ```bash
 EPOCHS=100 BATCH=4 CONTINUE=1 ./scripts/finetune/pipeline.sh train
-CONTINUE=0 ./scripts/finetune/pipeline.sh train   # restart from base poptoz weights
+CONTINUE=0 ./scripts/finetune/pipeline.sh train   # restart from stock base
 ```
 
-### 3b) Or train on Kaggle GPU
+### 3b) Train on Kaggle (or other cloud GPU)
 
 ```bash
 ./scripts/finetune/pipeline.sh pack
-# → personal_hands_kaggle.zip  (dataset + base.pt + personal.pt)
+# → personal_hands_kaggle.zip  (dataset + base.pt + personal.pt if present)
 ```
 
-1. Upload zip as a Kaggle Dataset  
-2. GPU notebook + Add data  
+1. Upload the zip as a Kaggle Dataset  
+2. GPU notebook → Add data  
 3. Run `scripts/finetune/kaggle_train_hand_pose.py`  
-4. Download `yolo26_hand_pose_personal_416.onnx` → `models/` (and copy to `best.onnx`)
+4. Download exports, e.g. rename for clarity:
+
+```bash
+# example naming after a large personal set
+cp ~/Downloads/yolo26_hand_pose_personal_416.onnx \
+   models/yolo26_hand_pose_416_4k+_data.onnx
+cp models/yolo26_hand_pose_416_4k+_data.onnx models/best.onnx
+cp models/yolo26_hand_pose_416_4k+_data.onnx models/best_4k+_data.onnx
+```
 
 ```bash
 ./scripts/finetune/pipeline.sh all-kaggle   # label + pack
@@ -79,14 +87,13 @@ CONTINUE=0 ./scripts/finetune/pipeline.sh train   # restart from base poptoz wei
 ### 4) Test live
 
 ```bash
-. "$HOME/.cargo/env"
 export GESTURE_INFER=ort
-export GESTURE_MODEL=models/best.onnx
+export GESTURE_MODEL=models/best.onnx   # or models/yolo26_hand_pose_416_4k+_data.onnx
 cargo run -p gesture-os-daemon --bin gesture-os-session --release -- \
   --screen 1920x1080 --camera 0 --arm
 ```
 
-Probe stills after train:
+Probe stills:
 
 ```bash
 ./scripts/debug/run_probe.sh image \
@@ -94,24 +101,23 @@ Probe stills after train:
   --model models/best.onnx --out-dir probe-out/after-train
 ```
 
-## Decision: laptop vs Kaggle
+## Laptop GPU vs Kaggle
 
-| Machine | Command |
-|---------|---------|
-| NVIDIA GPU present (this laptop: Quadro T2000) | `pipeline.sh train` / `all-local` |
-| No GPU / want faster A100/T4 | `pipeline.sh pack` → Kaggle |
+| Situation | Command |
+|-----------|---------|
+| Local NVIDIA GPU available | `pipeline.sh train` / `all-local` |
+| No GPU / want a larger cloud GPU | `pipeline.sh pack` → Kaggle (or similar) |
 
-CPU train is blocked unless `FORCE_CPU=1` (very slow).
+CPU training is blocked unless `FORCE_CPU=1` (very slow).
 
-## Deps (one-time)
+## Dependencies (one-time)
 
 ```bash
-# Capture + MediaPipe labels
-#   /home/raqeeb/Mouse controller/.venv  (mediapipe + opencv)
+# Labeling: Python with mediapipe + opencv
+export MP_PY=/path/to/venv/bin/python
 
-# Train/export
+# Train / export
 uv venv .venv-yolo
-.venv-yolo/bin/python -m ensurepip --upgrade   # if pip missing
 .venv-yolo/bin/python -m pip install -U ultralytics onnx onnxslim opencv-python-headless
 ./scripts/download_yolo26_hand_pose.sh
 ```
