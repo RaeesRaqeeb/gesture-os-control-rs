@@ -93,6 +93,20 @@ cargo run -p gesture-os-daemon --release -- \
   --mock-voice --auto-wake --screen 1920x1080
 ```
 
+### Debug: model / engine / OS layers
+
+Still-image landmark overlays + pose timing, engine-only microbench, and uinput smoke:
+
+```bash
+cargo build -p gesture-os-daemon --release --bin gesture-probe
+./scripts/debug/run_probe.sh image data/personal_hands/raw/images/left_ok_*.jpg \
+  --model models/best.onnx --out-dir probe-out/yolo
+./target/release/gesture-probe engine-synthetic --frames 200
+./target/release/gesture-probe smoke-uinput --screen 1920x1080
+```
+
+See `scripts/debug/README.md` (includes MediaPipe vs YOLO compare).
+
 Without `--dry-run`, that starts a **live** camera session after the mock wake.
 
 ## Run — cloud / CI smoke (no camera)

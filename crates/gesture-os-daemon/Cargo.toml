@@ -13,6 +13,11 @@ path = "src/main.rs"
 name = "gesture-os-session"
 path = "src/session.rs"
 
+[[bin]]
+name = "gesture-probe"
+path = "src/probe.rs"
+required-features = ["ort"]
+
 [features]
 default = ["camera", "ort"]
 camera = ["gesture-infer/camera"]
@@ -30,3 +35,4 @@ tracing-subscriber = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 ctrlc = "3.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
