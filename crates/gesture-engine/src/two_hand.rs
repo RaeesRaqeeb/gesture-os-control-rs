@@ -491,7 +491,7 @@ impl TwoHandGestureEngine {
         let thr = self.config.pinch_threshold;
         let rel = thr * self.config.release_factor;
         let pi = feat.pinch_index;
-        let pm = feat.pinch_middle;
+        let _pm = feat.pinch_middle;
 
         // Hold OK only while thumb≈index stay near-touching. Loose 0.78 hold
         // kept OK alive through half-open tips and stole app_switch.
@@ -499,7 +499,9 @@ impl TwoHandGestureEngine {
         if self.left_pose == "ok" && pi <= ok_hold && middle && ring && pinky {
             return "ok".into();
         }
-        if self.left_pose == "workspace" && pm <= rel && index {
+        // Index-point hold: keep workspace while index stays up (no middle/ring/pinky).
+        // Do NOT require thumb≈middle — that blocked normal pointing.
+        if self.left_pose == "workspace" && index && !middle && !ring && !pinky {
             return "workspace".into();
         }
         if self.left_pose == "peace" && index && middle && !ring && !pinky {
@@ -538,7 +540,8 @@ impl TwoHandGestureEngine {
                 return "ok".into();
             }
         }
-        if pm < thr && index && !ring && !pinky {
+        // Tab/workspace swipe pose = left index ONLY (pointing).
+        if index && !middle && !ring && !pinky {
             return "workspace".into();
         }
         if index && middle && !ring && !pinky && pi > thr {
@@ -1174,6 +1177,30 @@ mod tests {
         right[5] = [200.0, 200.0];
         right[8] = [200.0, 100.0];
         assert!(!indexes_form_x(&left, &right));
+    }
+
+    #[test]
+    fn left_index_point_is_workspace() {
+        use crate::features::HandFeatures;
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.config.pinch_threshold = 0.28;
+        eng.set_yolo_pinch_quirk(true);
+        let lm = synth_hand(HandLabel::Left, true).landmarks_px;
+        // Pure point: index up, others curled — thumb need not pinch middle.
+        let point = HandFeatures {
+            palm_scale: 90.0,
+            pinch_index: 1.0,
+            pinch_middle: 0.9,
+            index_reach: 1.2,
+            fingers: [false, true, false, false, false],
+        };
+        assert_eq!(eng.debug_classify_left(&point, &lm), "workspace");
+        // Peace (two fingers) is not workspace.
+        let peace = HandFeatures {
+            fingers: [false, true, true, false, false],
+            ..point
+        };
+        assert_eq!(eng.debug_classify_left(&peace, &lm), "peace");
     }
 
     #[test]
