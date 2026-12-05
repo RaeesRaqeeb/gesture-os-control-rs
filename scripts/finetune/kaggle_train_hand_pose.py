@@ -38,12 +38,13 @@ from ultralytics import YOLO
 
 EPOCHS = 80
 IMGSZ = 416
-BATCH = 16  # drop to 8 if CUDA OOM
-DEVICE = 0
+BATCH = 48  # T4 15GiB: try 48; if CUDA OOM drop to 32 then 24
+DEVICE = 0  # single GPU; T4 x1 is enough (x2 unused unless device=[0,1])
 EXPORT_SIZES = (320, 416)
 PROJECT = Path("/kaggle/working/runs/pose")
 NAME = "personal_hand_pose"
 INPUT_ROOT = Path("/kaggle/input")
+WORKERS = 4
 
 
 def list_inputs() -> None:
@@ -162,7 +163,9 @@ results = model.train(
     patience=20,
     pretrained=True,
     fliplr=0.0,  # selfie frames — do not LR-flip
-    workers=2,
+    workers=WORKERS,
+    cache=True,  # cache images in RAM (you have ~30GiB; dataset is small)
+    amp=True,
 )
 
 best = Path(results.save_dir) / "weights" / "best.pt"
