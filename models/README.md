@@ -17,7 +17,10 @@ Default inference: **YOLO26 hand-pose** via ONNX Runtime. MediaPipe Tasks is an 
 
 **License:** Ultralytics YOLO26 → **AGPL-3.0** (or Enterprise) — `YOLO26_LICENSE.txt`.
 
-Stock source: [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection).
+**Base before the 4k+ fine-tune** (community YOLO26s-pose → 21 hand keypoints):
+
+- GitHub: [vbalab/YOLO26s-pose-hands](https://github.com/vbalab/YOLO26s-pose-hands)
+- Hugging Face (download script): [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection)
 
 ## Format
 

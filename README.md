@@ -31,8 +31,14 @@ cargo build -p gesture-os-daemon --no-default-features --features camera
 
 YOLO ONNX exports and train checkpoints are **included under `models/`** (AGPL-3.0 Ultralytics — see `models/YOLO26_LICENSE.txt`).
 
-**Base model (before fine-tuning):**  
-[poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection) — YOLO26s-pose hand keypoints (MediaPipe order). Stock exports in this repo (`yolo26_hand_pose_320.onnx` / `_416.onnx`, `checkpoints/yolo26_hand_pose.pt`) come from that checkpoint; the `*_4k+_data` / `best.onnx` files continue from it after fine-tuning on 4k+ labeled gestures.
+**Base model (before the 4k+ fine-tune):** a community **YOLO26s-pose hand-keypoint** fine-tune (21 MediaPipe-order points), not stock COCO body-pose.
+
+| Source | Link |
+|--------|------|
+| GitHub (fine-tuned hand weights) | [vbalab/YOLO26s-pose-hands](https://github.com/vbalab/YOLO26s-pose-hands) |
+| Hugging Face (weights used by the download script) | [poptoz/yolo26-hand-pose-face-detection](https://huggingface.co/poptoz/yolo26-hand-pose-face-detection) |
+
+Stock exports here (`yolo26_hand_pose_320.onnx` / `_416.onnx`, `checkpoints/yolo26_hand_pose.pt`) come from that hand-finetuned line. `*_4k+_data` / `best.onnx` continue from it after further fine-tuning on **4k+** labeled gestures.
 
 | File | Role |
 |------|------|
