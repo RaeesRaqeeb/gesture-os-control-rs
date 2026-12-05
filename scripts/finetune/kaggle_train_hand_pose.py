@@ -179,7 +179,24 @@ results = model.train(
     amp=True,
 )
 
-best = Path(results.save_dir) / "weights" / "best.pt"
+# Ultralytics may return a Results object OR a dict (multi-GPU / newer builds).
+def _best_pt(train_out) -> Path:
+    candidates = [
+        PROJECT / NAME / "weights" / "best.pt",
+        Path("/kaggle/working/runs/pose/personal_hand_pose/weights/best.pt"),
+    ]
+    save_dir = getattr(train_out, "save_dir", None)
+    if save_dir is None and isinstance(train_out, dict):
+        save_dir = train_out.get("save_dir")
+    if save_dir is not None:
+        candidates.insert(0, Path(save_dir) / "weights" / "best.pt")
+    for p in candidates:
+        if p.is_file():
+            return p
+    raise FileNotFoundError(f"best.pt not found; tried: {candidates}")
+
+
+best = _best_pt(results)
 print("best weights:", best)
 assert best.is_file(), best
 
