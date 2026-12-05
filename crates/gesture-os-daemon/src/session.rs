@@ -295,8 +295,20 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let mut last_log = Instant::now();
         let mut frames_since_log: u64 = 0;
         let mut consecutive_misses = 0u32;
+        // Stage timing accumulators (ms) for the window between live ticks.
+        let mut sum_grab_ms = 0.0_f64;
+        let mut sum_detect_ms = 0.0_f64;
+        let mut sum_engine_ms = 0.0_f64;
+        let mut sum_uinput_ms = 0.0_f64;
+
+        info!(
+            "latency breakdown: watch live-tick fields ms_grab / ms_detect / ms_engine / ms_uinput \
+             (averages over the last ~5s). Cursor lag ≈ 1000/fps ms; if ms_detect dominates, the \
+             landmarker is the bottleneck (not camera quality or RAM by itself)."
+        );
 
         while !stop.load(Ordering::SeqCst) {
+            let t_grab = Instant::now();
             let mut owned = match cam.grab() {
                 Ok(f) => f,
                 Err(e) => {
@@ -310,9 +322,11 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             };
             consecutive_misses = 0;
             owned.flip_horizontal_inplace();
+            let grab_ms = t_grab.elapsed().as_secs_f64() * 1000.0;
             let (fw, fh) = (owned.width as i32, owned.height as i32);
             let view = owned.as_view();
 
+            let t_detect = Instant::now();
             let mut obs = match landmarker.detect(&view) {
                 Ok(o) => o,
                 Err(e) => {
@@ -322,13 +336,17 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 }
             };
             apply_selfie_labels(&mut obs);
+            let detect_ms = t_detect.elapsed().as_secs_f64() * 1000.0;
 
+            let t_engine = Instant::now();
             let now = t0.elapsed().as_secs_f64();
             let assigned = roles.assign(&obs, (fw, fh));
             let frame_out =
                 engine.process(&assigned, now, (fw, fh), gate.state.volume_unlocked);
             let (mouse, system, state) = gate.route(&frame_out);
+            let engine_ms = t_engine.elapsed().as_secs_f64() * 1000.0;
 
+            let t_uinput = Instant::now();
             if let Err(e) = pointer.execute_mouse(&mouse) {
                 warn!("pointer execute: {e}");
             }
@@ -341,11 +359,18 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     gate.state.volume_baseline = Some(b);
                 }
             }
+            let uinput_ms = t_uinput.elapsed().as_secs_f64() * 1000.0;
+
+            sum_grab_ms += grab_ms;
+            sum_detect_ms += detect_ms;
+            sum_engine_ms += engine_ms;
+            sum_uinput_ms += uinput_ms;
 
             frames += 1;
             frames_since_log += 1;
             if frames == 1 || last_log.elapsed() >= Duration::from_secs(5) {
                 let elapsed = last_log.elapsed().as_secs_f64().max(1e-3);
+                let n = frames_since_log.max(1) as f64;
                 let fps = if frames == 1 {
                     0.0
                 } else {
@@ -362,10 +387,22 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     mouse = mouse.len(),
                     system = system.len(),
                     fps = format!("{fps:.1}"),
+                    ms_grab = format!("{:.1}", sum_grab_ms / n),
+                    ms_detect = format!("{:.1}", sum_detect_ms / n),
+                    ms_engine = format!("{:.1}", sum_engine_ms / n),
+                    ms_uinput = format!("{:.1}", sum_uinput_ms / n),
+                    ms_frame = format!(
+                        "{:.1}",
+                        (sum_grab_ms + sum_detect_ms + sum_engine_ms + sum_uinput_ms) / n
+                    ),
                     "live tick"
                 );
                 last_log = Instant::now();
                 frames_since_log = 0;
+                sum_grab_ms = 0.0;
+                sum_detect_ms = 0.0;
+                sum_engine_ms = 0.0;
+                sum_uinput_ms = 0.0;
             }
         }
 

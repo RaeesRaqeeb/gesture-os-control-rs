@@ -302,14 +302,30 @@ fn palm_x(h: &HandObservation) -> f64 {
 
 impl HandLandmarker for OrtHandLandmarker {
     fn detect(&mut self, frame: &RgbFrame<'_>) -> Result<Vec<HandObservation>, InferError> {
+        use std::time::Instant;
         let lb = Letterbox::from_frame(frame.width, frame.height, self.input_size);
+        let t_lb = Instant::now();
         letterbox_nchw_into(frame, lb, &mut self.input_buf)?;
+        let letterbox_ms = t_lb.elapsed().as_secs_f64() * 1000.0;
         let input = TensorRef::from_array_view(self.input_buf.view())
             .map_err(|e| InferError::Model(e.to_string()))?;
+        let t_run = Instant::now();
         let outputs = self
             .session
             .run(ort::inputs![self.input_name.as_str() => input])
             .map_err(|e| InferError::Model(e.to_string()))?;
+        let ort_run_ms = t_run.elapsed().as_secs_f64() * 1000.0;
+        // Occasional detail so live ticks can be cross-checked (letterbox vs ORT run).
+        static DETAIL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = DETAIL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if n % 30 == 0 {
+            tracing::info!(
+                letterbox_ms = format!("{letterbox_ms:.1}"),
+                ort_run_ms = format!("{ort_run_ms:.1}"),
+                input_size = self.input_size,
+                "ort detect detail"
+            );
+        }
 
         for (_name, value) in outputs.iter() {
             let Ok((shape, data)) = value.try_extract_tensor::<f32>() else {
