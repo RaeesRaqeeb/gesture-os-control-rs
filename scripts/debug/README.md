@@ -52,6 +52,25 @@ If tips look good but `left_pose` is wrong → engine thresholds.
 
 YOLO-only (no MediaPipe): add `--no-mp`.
 
+## 2b) Old ONNX vs new ONNX (speed + detect)
+
+Same stills through both models — mean/p50/p95 ORT ms, detect rate, score:
+
+```bash
+# Fair @416: stock baseline vs latest personal (best.onnx)
+./scripts/debug/bench_models.sh \
+  models/yolo26_hand_pose_416.onnx \
+  models/best.onnx
+
+# Or previous personal@320 vs new@416 (speed not apples-to-apples)
+./scripts/debug/bench_models.sh \
+  models/yolo26_hand_pose_personal_320.onnx \
+  models/best.onnx
+```
+
+JSON report: `probe-out/bench_models.json`.  
+Note: copying a new train over `best.onnx` overwrites the previous personal 416 — keep a dated copy next time (`models/best_YYYYMMDD.onnx`).
+
 ## 3) Engine only, no model (B)
 
 ```bash
