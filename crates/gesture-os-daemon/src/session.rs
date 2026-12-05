@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use gesture_engine::{
-    topology::NUM_LANDMARKS, ControlGate, HandLabel, HandObservation, RoleAssigner,
+    topology::NUM_LANDMARKS, ActionType, ControlGate, HandLabel, HandObservation, RoleAssigner,
     TwoHandGestureEngine, VoiceCommand,
 };
 use gesture_infer::{
@@ -331,6 +331,9 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
         let mut sum_detect_ms = 0.0_f64;
         let mut sum_engine_ms = 0.0_f64;
         let mut sum_uinput_ms = 0.0_f64;
+        let mut sum_clicks = 0_u32;
+        let mut sum_right_clicks = 0_u32;
+        let mut sum_sys = 0_u32;
 
         info!(
             "latency breakdown: watch live-tick fields ms_grab / ms_detect / ms_engine / ms_uinput \
@@ -397,6 +400,14 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
             sum_detect_ms += detect_ms;
             sum_engine_ms += engine_ms;
             sum_uinput_ms += uinput_ms;
+            for a in &mouse {
+                match a.type_ {
+                    ActionType::Click | ActionType::DoubleClick => sum_clicks += 1,
+                    ActionType::RightClick => sum_right_clicks += 1,
+                    _ => {}
+                }
+            }
+            sum_sys += system.len() as u32;
 
             frames += 1;
             frames_since_log += 1;
@@ -447,6 +458,9 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                     armed = state.armed,
                     mouse = mouse.len(),
                     system = system.len(),
+                    clicks_5s = sum_clicks,
+                    right_clicks_5s = sum_right_clicks,
+                    system_5s = sum_sys,
                     fps = format!("{fps:.1}"),
                     ms_grab = format!("{:.1}", sum_grab_ms / n),
                     ms_detect = format!("{:.1}", sum_detect_ms / n),
@@ -464,6 +478,9 @@ fn run_live(screen: (i32, i32), arm: bool, camera_index: u32, args: &Args) -> Re
                 sum_detect_ms = 0.0;
                 sum_engine_ms = 0.0;
                 sum_uinput_ms = 0.0;
+                sum_clicks = 0;
+                sum_right_clicks = 0;
+                sum_sys = 0;
             }
         }
 

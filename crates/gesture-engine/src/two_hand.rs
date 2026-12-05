@@ -327,6 +327,18 @@ impl TwoHandGestureEngine {
         vec![Action::click(pos.0, pos.1)]
     }
 
+    /// Finish a short pinch as a left-click (release / hand-lost / left ROI).
+    fn complete_pinch_tap(&mut self) -> Vec<Action> {
+        if self.pinch_entry && !self.dragging {
+            self.pinch_entry = false;
+            self.pinch_t0 = 0.0;
+            return vec![Action::click(self.cursor.0, self.cursor.1)];
+        }
+        self.pinch_entry = false;
+        self.pinch_t0 = 0.0;
+        vec![]
+    }
+
     fn classify_right(&self, feat: &HandFeatures, lm: &LandmarksPx) -> String {
         let [thumb, index, middle, ring, pinky] = feat.fingers;
         let _ = thumb;
@@ -357,6 +369,18 @@ impl TwoHandGestureEngine {
         }
         if !feat.fingers.iter().any(|&f| f) {
             return "fist".into();
+        }
+        // YOLO often reports middle tip nearer than index during an index pinch.
+        // Prefer left-click (index) unless middle/ring is clearly closer.
+        const PINCH_MARGIN: f64 = 0.08;
+        if pi < thr && pi <= pm + PINCH_MARGIN && pi <= pr + PINCH_MARGIN {
+            return "pinch".into();
+        }
+        if pm < thr && pm + PINCH_MARGIN < pi && pm <= pr {
+            return "right_click".into();
+        }
+        if pr < thr && pr + PINCH_MARGIN < pi && pr < pm {
+            return "middle_click".into();
         }
         let pinches = [("pinch", pi), ("right_click", pm), ("middle_click", pr)];
         let (name, dist) = pinches
@@ -412,7 +436,8 @@ impl TwoHandGestureEngine {
         if thumb && pinky && !index && !middle && !ring {
             return "shaka".into();
         }
-        if pi < thr && middle && ring && pinky {
+        // Slightly looser than right-hand pinch so YOLO OK signs still register.
+        if pi < thr * 1.15 && middle && ring && pinky {
             return "ok".into();
         }
         if pm < thr && index && !ring && !pinky {
@@ -725,9 +750,10 @@ impl TwoHandGestureEngine {
 
         let mut mouse = Vec::new();
         if !in_box {
+            // YOLO often drops the hand mid-pinch; still count it as a tap.
+            mouse.extend(self.complete_pinch_tap());
+            mouse.extend(self.flush_pending_click(timestamp, true));
             mouse.extend(self.release());
-            self.pinch_entry = false;
-            self.pinch_t0 = 0.0;
             self.right_click_held = false;
             self.middle_click_held = false;
             self.scroll_anchor = None;
@@ -755,6 +781,7 @@ impl TwoHandGestureEngine {
         }
 
         if pose == "fist" {
+            mouse.extend(self.complete_pinch_tap());
             mouse.extend(self.flush_pending_click(timestamp, true));
             mouse.extend(self.release());
         } else if pose == "pinch" {
@@ -772,6 +799,9 @@ impl TwoHandGestureEngine {
                 mouse.push(Action::move_to(cursor.0, cursor.1));
             }
         } else if pose == "right_click" {
+            // Switching into right-click cancels an in-progress pinch tap.
+            self.pinch_entry = false;
+            self.pinch_t0 = 0.0;
             mouse.extend(self.flush_pending_click(timestamp, true));
             if !self.right_click_held
                 && self.edge_discrete("right_click", timestamp, DISCRETE_COOLDOWN_S)
@@ -893,9 +923,14 @@ impl TwoHandGestureEngine {
         };
 
         let Some(right) = &assigned.right else {
-            let mut lost = self.flush_pending_click(timestamp, true);
+            // Detection drop mid-pinch was discarding clicks (common with YOLO@320).
+            let mut lost = self.complete_pinch_tap();
+            lost.extend(self.flush_pending_click(timestamp, true));
             lost.extend(self.release());
+            self.right_click_held = false;
+            self.middle_click_held = false;
             self.had_pointer = false;
+            self.right_pose = "idle".into();
             let overlay = if assigned.left.is_some() {
                 pose_fsm(&self.left_pose)
             } else {
@@ -1045,5 +1080,39 @@ mod tests {
         right[5] = [200.0, 200.0];
         right[8] = [200.0, 100.0];
         assert!(!indexes_form_x(&left, &right));
+    }
+
+    #[test]
+    fn pinch_then_hand_lost_emits_click() {
+        let mut eng = TwoHandGestureEngine::new((1920, 1080), None);
+        eng.update_config_dual(0.28, 2.5);
+        eng.config.pinch_threshold = 0.40;
+        let mut pinched = synth_hand(HandLabel::Right, true);
+        let cx = 900.0;
+        let cy = 360.0;
+        // Thumb tip ≈ index tip → pinch_index small; keep other tips extended.
+        pinched.landmarks_px[4] = [cx - 8.0, cy - 20.0];
+        pinched.landmarks_px[8] = [cx, cy - 24.0];
+        let with_hand = AssignedHands {
+            left: None,
+            right: Some(pinched),
+            rejected: vec![],
+        };
+        let mid = eng.process(&with_hand, 1.0, (1280, 720), false);
+        assert!(mid.in_box, "synth hand must be in-box for pinch_entry");
+        assert_eq!(eng.pose_debug().1, "pinch", "debug={:?}", mid.debug_state);
+        let lost = AssignedHands {
+            left: None,
+            right: None,
+            rejected: vec![],
+        };
+        let out = eng.process(&lost, 1.1, (1280, 720), false);
+        assert!(
+            out.mouse_actions
+                .iter()
+                .any(|a| a.type_ == ActionType::Click),
+            "expected Click after hand lost mid-pinch, got {:?}",
+            out.mouse_actions
+        );
     }
 }
