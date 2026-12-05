@@ -47,6 +47,12 @@ A large run used **4k+** labeled frames; exports are named like `yolo26_hand_pos
 
 Stills A/B @416 (stock vs fine-tune): similar ORT ms; higher detect rate / confidence on the fine-tuned export.
 
+## Wayland pointer (GNOME)
+
+Absolute `ABS_X`/`ABS_Y` uinput with `resolution=100` was advertised by udev as a ~19×10 mm tablet (`ID_INPUT_WIDTH_MM`), so GNOME Wayland did not move the desktop cursor even though live ticks showed `mouse=1` / `ms_uinput>0`.
+
+Fix: default to **relative** `REL_X`/`REL_Y` deltas on Wayland (`GESTURE_POINTER=rel`, auto-detected). Absolute mode keeps realistic mm resolution for X11.
+
 ## Gesture UX notes (engine)
 
 | Change | Reason |
